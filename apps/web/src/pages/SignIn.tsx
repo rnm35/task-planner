@@ -33,6 +33,12 @@ export default function SignInPage() {
       setError(authErrorMessage(result.error));
       return;
     }
+    // MFA is on: the password was right, but no session exists yet. The server set a short-lived
+    // challenge cookie; the next page asks for the authenticator code.
+    if ("twoFactorRedirect" in result.data && result.data.twoFactorRedirect) {
+      await navigate("/sign-in/verify", { replace: true });
+      return;
+    }
     // A different user may have been signed in before: drop every cached query.
     queryClient.clear();
     await navigate("/", { replace: true });

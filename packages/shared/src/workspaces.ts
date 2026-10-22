@@ -6,6 +6,8 @@ export const userSchema = z
     id: idSchema,
     email: z.email(),
     displayName: z.string(),
+    /** Whether sign-in requires a second factor (TOTP or a recovery code). */
+    twoFactorEnabled: z.boolean(),
   })
   .meta({ id: "User" });
 export type User = z.infer<typeof userSchema>;

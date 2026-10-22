@@ -6,9 +6,10 @@ priorities with per-column priority sorting, due dates, and a **month calendar**
 This started as BSc coursework (React + Express + MySQL) and is being rebuilt step by step into a
 production-grade, multi-user app. The original version is the first commit in this repository.
 
-> **Status:** the foundation rebuild is complete and **email + password accounts** have landed.
-> The data model and API are multi-tenant (workspaces, memberships, roles, and authorisation on
-> every request). MFA, email verification, invites and rate limiting are next. Nothing is deployed yet.
+> **Status:** the foundation rebuild is complete, and **email + password accounts with two-step
+> verification (TOTP)** have landed. The data model and API are multi-tenant (workspaces,
+> memberships, roles, and authorisation on every request). Email verification, invites and rate
+> limiting are next. Nothing is deployed yet.
 
 ---
 
@@ -16,6 +17,9 @@ production-grade, multi-user app. The original version is the first commit in th
 
 - **Accounts**: sign up with name, email and password (you get your own workspace), sign in,
   sign out, and **sign out of all devices**.
+- **Two-step verification**: set up an authenticator app by scanning a QR code, confirm with a
+  code, and get 10 one-time recovery codes. Sign-in then needs the password plus a code. Recovery
+  codes can be regenerated, and MFA turned off, after re-entering the password.
 - **Boards**: create, rename, delete (deleting a board deletes its tasks), clear all tasks.
 - **Tasks**: create, edit, delete. Each has a title, description, status, priority
   (`low`/`medium`/`high`) and an optional due date. Edits send only the fields that changed.
@@ -32,7 +36,7 @@ production-grade, multi-user app. The original version is the first commit in th
 | -------- | --------------------------------------------------------------------------------------------------- |
 | Shared   | TypeScript (strict), Zod 4: one set of schemas for validation, API types and OpenAPI                |
 | API      | Node 22, Fastify 5, fastify-type-provider-zod, Drizzle ORM + node-postgres, pino, Scalar API docs   |
-| Auth     | Better Auth (sessions, sign-in flows), Argon2id via @node-rs/argon2                                 |
+| Auth     | Better Auth (sessions, sign-in flows, TOTP two-factor), Argon2id via @node-rs/argon2, qrcode.react  |
 | Database | PostgreSQL 18, versioned SQL migrations (drizzle-kit)                                               |
 | Web      | React 19, Vite 8, React Router 7, TanStack Query 5, React Hook Form, shadcn/ui (Radix + Tailwind 3) |
 | Tooling  | pnpm workspaces, Vitest, ESLint 10 (type-aware) + Prettier, Docker / docker compose                 |
@@ -65,6 +69,11 @@ tiers.
   `sessions` table and sent as a signed cookie that is **HttpOnly**, **SameSite=Lax** and, in
   production, **Secure**. Every request looks the session up in the database (no cached session
   in the cookie), so signing out, or signing out of all devices, takes effect immediately.
+- **Two-step verification.** TOTP per RFC 6238 (6 digits, 30 s, ±1 step for clock drift). The
+  shared secret and recovery codes are encrypted at rest. MFA is enforced only after a code has
+  been confirmed, so a mis-scanned QR code can't lock anyone out. With MFA on, a correct password
+  creates no session, only a short-lived signed challenge cookie: 5 attempts per challenge, and
+  10 wrong codes in a row lock MFA for the account for 15 minutes.
 - **CSRF.** Three layers: SameSite=Lax cookies; every cookie-carrying POST/PATCH/DELETE must
   have an `Origin` (or `Referer`) from the app's own origin; and bodies must be JSON, which
   HTML forms can't send and cross-site scripts can't send without a CORS preflight we refuse.
@@ -89,7 +98,9 @@ tiers.
 ## API overview
 
 Authentication endpoints are served by Better Auth under `/api/auth` (`POST /sign-up/email`,
-`/sign-in/email`, `/sign-out`, `/revoke-sessions`; `GET /get-session`). Every `/api/v1` endpoint
+`/sign-in/email`, `/sign-out`, `/revoke-sessions`, `/two-factor/enable`, `/two-factor/verify-totp`,
+`/two-factor/verify-backup-code`, `/two-factor/generate-backup-codes`, `/two-factor/disable`;
+`GET /get-session`). Every `/api/v1` endpoint
 requires a session cookie (401 otherwise).
 
 Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI JSON at
@@ -170,24 +181,28 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 
 | Package           | Tests                                                      |
 | ----------------- | ---------------------------------------------------------- |
-| `packages/shared` | 37 unit (schemas, date helpers in 5 timezones)             |
+| `packages/shared` | 48 unit (schemas, date helpers in 5 timezones)             |
 | `apps/web`        | 17 unit (API client, sorting without mutation, form ↔ API) |
-| `apps/api`        | 39 unit + 130 integration against a real PostgreSQL        |
+| `apps/api`        | 39 unit + 146 integration against a real PostgreSQL        |
 
-223 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (22 Oct 2026). The full run took about 41 s, almost all of it in the API
+250 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (22 Oct 2026). The full run took about 54 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
 validation errors, the authorisation matrix, ordering under concurrency and collation, and one
 regression test per bug found in the original version. Authentication tests use real session
 cookies: cookie attributes, password hashing, sign-out and revoke-all, forged and expired
-sessions, and CSRF rejection. They start a throwaway embedded
+sessions, and CSRF rejection. Two-step verification tests compute real TOTP codes from the
+enrolment URI: enrolment, MFA sign-in, attempt limits, account lockout, and single-use recovery
+codes. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
 ## Limitations and roadmap
 
-- No MFA, email verification, password reset, invites or rate limiting yet (planned next).
+- No email verification, password reset, invites, rate limiting or passkeys yet (planned next).
+- A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
+  also requires the password, and is capped by the attempt limits.
 - No drag-and-drop, real-time sync or conflict detection yet.
 - No CI, deployment, E2E tests or performance numbers yet.
 - The web bundle is about 720 kB minified (223 kB gzip) with no code-splitting yet.

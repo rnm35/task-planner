@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { createAuth } from "../src/auth";
 import { accounts, boards, sessions, users } from "../src/db/schema";
 import { seed } from "../src/db/seed";
-import { setupIntegration, TEST_APP_ORIGIN, testConfig } from "./helpers";
+import { authHelpers, PASSWORD, sameSite, SESSION_COOKIE, sessionCookie } from "./auth-helpers";
+import { setupIntegration, testConfig } from "./helpers";
 
 /*
  * Authentication end to end, with real session cookies: Better Auth's endpoints under /api/auth,
@@ -12,45 +13,7 @@ import { setupIntegration, TEST_APP_ORIGIN, testConfig } from "./helpers";
  * header resolver.
  */
 const ctx = setupIntegration({ sessions: true });
-
-const SESSION_COOKIE = "taskplanner.session_token";
-const PASSWORD = "correct horse battery staple";
-const sameSite = { origin: TEST_APP_ORIGIN };
-
-function signUp(body: Record<string, unknown>) {
-  return ctx.app.inject({
-    method: "POST",
-    url: "/api/auth/sign-up/email",
-    headers: sameSite,
-    payload: body,
-  });
-}
-
-function signIn(email: string, password: string) {
-  return ctx.app.inject({
-    method: "POST",
-    url: "/api/auth/sign-in/email",
-    headers: sameSite,
-    payload: { email, password },
-  });
-}
-
-/** "name=value" for the session cookie a response set (what a browser would send back). */
-function sessionCookie(response: { cookies: Array<{ name: string; value: string }> }): string {
-  const cookie = response.cookies.find((c) => c.name === SESSION_COOKIE);
-  if (!cookie) throw new Error("no session cookie set");
-  return `${cookie.name}=${cookie.value}`;
-}
-
-async function newUser(email = "ada@example.test", name = "Ada") {
-  const response = await signUp({ name, email, password: PASSWORD });
-  expect(response.statusCode).toBe(200);
-  return sessionCookie(response);
-}
-
-function me(cookie?: string) {
-  return ctx.app.inject({ method: "GET", url: "/api/v1/me", headers: cookie ? { cookie } : {} });
-}
+const { signUp, signIn, newUser, me } = authHelpers(ctx);
 
 describe("sign-up", () => {
   it("creates the user, a personal workspace, and a session cookie with safe attributes", async () => {

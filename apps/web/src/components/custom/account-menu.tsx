@@ -49,6 +49,13 @@ export default function AccountMenu() {
           <div className="truncate text-xs text-muted-foreground">{me.data?.user.email}</div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className="cursor-pointer"
+          onSelect={() => void navigate("/settings/security")}
+        >
+          Security
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem className="cursor-pointer" onSelect={() => void signOut(false)}>
           Sign out
         </DropdownMenuItem>

@@ -57,7 +57,7 @@ export function setupIntegration(options: { sessions?: boolean } = {}): TestCont
     })();
     await initialised;
     await context.database.db.execute(
-      sql`truncate table tasks, boards, memberships, workspaces, sessions, accounts, verifications, users restart identity cascade`,
+      sql`truncate table tasks, boards, memberships, workspaces, sessions, accounts, verifications, two_factors, users restart identity cascade`,
     );
   });
 

@@ -53,6 +53,8 @@ export const users = pgTable(
     displayName: text("display_name").notNull(),
     emailVerified: boolean("email_verified").notNull().default(false),
     image: text("image"),
+    // True only once the user has confirmed a TOTP code (see two_factors below).
+    twoFactorEnabled: boolean("two_factor_enabled").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -116,6 +118,33 @@ export const accounts = pgTable(
     uniqueIndex("accounts_provider_account_key").on(t.providerId, t.accountId),
     index("accounts_user_id_idx").on(t.userId),
   ],
+);
+
+/*
+ * Multi-factor authentication (Better Auth two-factor plugin, configured in auth/index.ts).
+ *
+ * - secret: the TOTP shared secret, encrypted with AUTH_SECRET (authenticated encryption), so a
+ *   leaked database alone doesn't let anyone generate codes.
+ * - backup_codes: the one-time recovery codes, also encrypted; a used code is removed.
+ * - verified: false between "enable" and the first correct code, so a mis-scanned QR code can't
+ *   lock anyone out.
+ * - failed_verification_count / locked_until: per-account lockout after repeated wrong codes.
+ */
+export const twoFactors = pgTable(
+  "two_factors",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    secret: text("secret").notNull(),
+    backupCodes: text("backup_codes").notNull(),
+    verified: boolean("verified").notNull().default(true),
+    failedVerificationCount: integer("failed_verification_count").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  },
+  // One MFA record per user.
+  (t) => [uniqueIndex("two_factors_user_id_key").on(t.userId)],
 );
 
 export const verifications = pgTable(

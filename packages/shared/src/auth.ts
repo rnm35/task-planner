@@ -28,3 +28,15 @@ export const signInBodySchema = z.object({
   password: z.string().min(1, "Password is required").max(PASSWORD_MAX_LENGTH),
 });
 export type SignInBody = z.infer<typeof signInBodySchema>;
+
+/** A code from an authenticator app: 6 digits (spaces are tolerated and removed). */
+export const totpCodeSchema = z
+  .string()
+  .transform((value) => value.replace(/\s+/g, ""))
+  .pipe(z.string().regex(/^\d{6}$/, "Enter the 6-digit code from your authenticator app"));
+
+/** A one-time recovery code, as shown at enrolment: 5 letters/digits, a dash, 5 more. */
+export const recoveryCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9]{5}-[A-Za-z0-9]{5}$/, "Recovery codes look like abcde-12345");

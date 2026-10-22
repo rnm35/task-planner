@@ -9,7 +9,12 @@ import { memberships, users, workspaces } from "../db/schema";
 
 export async function findUser(db: DbOrTx, userId: string) {
   const [user] = await db
-    .select({ id: users.id, email: users.email, displayName: users.displayName })
+    .select({
+      id: users.id,
+      email: users.email,
+      displayName: users.displayName,
+      twoFactorEnabled: users.twoFactorEnabled,
+    })
     .from(users)
     .where(eq(users.id, userId));
   return user ?? null;

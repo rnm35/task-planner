@@ -2,9 +2,10 @@ import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, signUpBodySchema } from "@tas
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
+import { twoFactor } from "better-auth/plugins";
 import type { Config } from "../config";
 import type { Db } from "../db/client";
-import { accounts, sessions, users, verifications } from "../db/schema";
+import { accounts, sessions, twoFactors, users, verifications } from "../db/schema";
 import { createPersonalWorkspace } from "../repositories/workspaces";
 import { hashPassword, verifyPassword } from "./password";
 
@@ -45,8 +46,38 @@ export function createAuth(db: Db, config: AuthConfig) {
     database: drizzleAdapter(db, {
       provider: "pg",
       usePlural: true, // model "user" → table object `users`, etc.
-      schema: { users, sessions, accounts, verifications },
+      schema: { users, sessions, accounts, verifications, twoFactors },
     }),
+
+    plugins: [
+      /*
+       * Multi-factor authentication with TOTP (RFC 6238, the codes authenticator apps show).
+       *
+       * Enrolment: POST /two-factor/enable (requires the password again) creates an encrypted
+       * shared secret and 10 recovery codes and returns them once, with an otpauth:// URI the
+       * web app renders as a QR code. MFA only switches on after POST /two-factor/verify-totp
+       * with a correct code; that also replaces the session (old token deleted).
+       *
+       * Sign-in: a correct password no longer creates a session. Instead the response says
+       * `twoFactorRedirect: true` and sets a signed `two_factor` cookie (10 minutes) that names
+       * a pending challenge; a correct TOTP or recovery code then creates the session.
+       *
+       * Brute-force limits: a code is 6 digits (1 in 10^6), each challenge allows 5 tries, and 10
+       * wrong codes in a row lock MFA for the account for 15 minutes. Codes are accepted for
+       * ±1 time step (about 90 seconds) to tolerate clock drift.
+       */
+      twoFactor({
+        // No spaces: the otpauth:// URI encodes a space as %20 in the label but as "+" in the
+        // issuer parameter, which some authenticator apps then display or compare literally.
+        issuer: "TaskPlanner",
+        totpOptions: { digits: 6, period: 30 },
+        backupCodeOptions: { amount: 10, length: 10, storeBackupCodes: "encrypted" },
+        // Show the QR code first; MFA is only enforced once a code has been confirmed.
+        skipVerificationOnEnable: false,
+        twoFactorCookieMaxAge: 10 * 60,
+        accountLockout: { enabled: true, maxFailedAttempts: 10, durationSeconds: 15 * 60 },
+      }),
+    ],
 
     user: {
       // Better Auth calls it `name`; our column (and API) calls it `displayName`.
