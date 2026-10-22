@@ -14,7 +14,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { authClient, authErrorMessage } from "@/lib/auth-client";
+import { authClient, authErrorMessage, EMAIL_VERIFIED_PATH } from "@/lib/auth-client";
 import AuthLayout from "./auth-layout";
 
 export default function SignUpPage() {
@@ -29,14 +29,16 @@ export default function SignUpPage() {
 
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
-    // Signs the new user in straight away (session cookie set by the response).
-    const result = await authClient.signUp.email(values);
+    // No session yet: the server emails a confirmation link, which signs the user in. The
+    // response is the same whether or not the address already has an account.
+    const result = await authClient.signUp.email({ ...values, callbackURL: EMAIL_VERIFIED_PATH });
     if (result.error) {
       setError(authErrorMessage(result.error));
       return;
     }
     queryClient.clear();
-    await navigate("/", { replace: true });
+    // Router state rather than a query string: an email address doesn't belong in URLs or logs.
+    await navigate("/check-email", { replace: true, state: { email: values.email } });
   });
 
   return (

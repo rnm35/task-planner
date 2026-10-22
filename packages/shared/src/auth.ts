@@ -40,3 +40,15 @@ export const recoveryCodeSchema = z
   .string()
   .trim()
   .regex(/^[A-Za-z0-9]{5}-[A-Za-z0-9]{5}$/, "Recovery codes look like abcde-12345");
+
+export const forgotPasswordBodySchema = z.object({ email: emailSchema });
+export type ForgotPasswordBody = z.infer<typeof forgotPasswordBodySchema>;
+
+/** The reset form: the new password (same policy as sign-up), typed twice. */
+export const resetPasswordFormSchema = z
+  .object({ password: passwordSchema, confirmPassword: z.string() })
+  .refine((form) => form.password === form.confirmPassword, {
+    message: "The passwords don't match",
+    path: ["confirmPassword"],
+  });
+export type ResetPasswordForm = z.infer<typeof resetPasswordFormSchema>;

@@ -4,7 +4,15 @@ import { describe, expect, it } from "vitest";
 import { createAuth } from "../src/auth";
 import { accounts, boards, sessions, users } from "../src/db/schema";
 import { seed } from "../src/db/seed";
-import { authHelpers, PASSWORD, sameSite, SESSION_COOKIE, sessionCookie } from "./auth-helpers";
+import { captureEmailSender } from "../src/email";
+import {
+  authHelpers,
+  linkIn,
+  PASSWORD,
+  sameSite,
+  SESSION_COOKIE,
+  sessionCookie,
+} from "./auth-helpers";
 import { setupIntegration, testConfig } from "./helpers";
 
 /*
@@ -13,18 +21,21 @@ import { setupIntegration, testConfig } from "./helpers";
  * header resolver.
  */
 const ctx = setupIntegration({ sessions: true });
-const { signUp, signIn, newUser, me } = authHelpers(ctx);
+const { signUp, signIn, newUser, me, lastEmailTo, followLink } = authHelpers(ctx);
 
 describe("sign-up", () => {
-  it("creates the user, a personal workspace, and a session cookie with safe attributes", async () => {
+  it("creates the user and workspace; the verification link sets a session cookie with safe attributes", async () => {
     const response = await signUp({ name: "Ada", email: "ada@example.test", password: PASSWORD });
     expect(response.statusCode).toBe(200);
+    // No session until the email address is confirmed.
+    expect(response.cookies.find((c) => c.name === SESSION_COOKIE)).toBeUndefined();
 
-    const cookie = response.cookies.find((c) => c.name === SESSION_COOKIE);
+    const verified = await followLink(linkIn(lastEmailTo("ada@example.test")));
+    const cookie = verified.cookies.find((c) => c.name === SESSION_COOKIE);
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Lax", path: "/" });
     expect(cookie?.maxAge).toBe(60 * 60 * 24 * 7);
 
-    const body = (await me(sessionCookie(response))).json<MeResponse>();
+    const body = (await me(sessionCookie(verified))).json<MeResponse>();
     expect(body.user).toMatchObject({ email: "ada@example.test", displayName: "Ada" });
     expect(body.workspaces).toEqual([
       { id: expect.any(String), name: "Ada's workspace", role: "owner" },
@@ -39,17 +50,20 @@ describe("sign-up", () => {
     expect(account?.password).not.toContain(PASSWORD);
   });
 
-  it("normalises email case and refuses a second account for the same address", async () => {
+  it("normalises email case and never creates a second account for the same address", async () => {
     await newUser("Ada@Example.TEST");
     const duplicate = await signUp({
       name: "Imposter",
       email: "ada@example.test",
-      password: PASSWORD,
+      password: "a different password",
     });
-    expect(duplicate.statusCode).toBeGreaterThanOrEqual(400);
-    expect(duplicate.statusCode).toBeLessThan(500);
+    // Looks exactly like a successful new sign-up (see the enumeration test in email.test.ts)...
+    expect(duplicate.statusCode).toBe(200);
+    expect(duplicate.cookies.find((c) => c.name === SESSION_COOKIE)).toBeUndefined();
+    // ...but nothing was created and the original password still works.
     const rows = await ctx.database.db.select({ email: users.email }).from(users);
     expect(rows).toEqual([{ email: "ada@example.test" }]);
+    expect((await signIn("ada@example.test", PASSWORD)).statusCode).toBe(200);
   });
 
   it.each([
@@ -224,25 +238,29 @@ describe("production cookies", () => {
     const auth = createAuth(
       ctx.database.db,
       testConfig({ NODE_ENV: "production", APP_ORIGIN: "https://app.test" }),
+      captureEmailSender(),
     );
-    const response = await auth.handler(
-      new Request("https://app.test/api/auth/sign-up/email", {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: "https://app.test" },
-        body: JSON.stringify({ name: "Ada", email: "ada@example.test", password: PASSWORD }),
-      }),
-    );
+    const call = (path: string, body: object) =>
+      auth.handler(
+        new Request(`https://app.test/api/auth${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "https://app.test" },
+          body: JSON.stringify(body),
+        }),
+      );
+    const credentials = { email: "ada@example.test", password: PASSWORD };
+    expect((await call("/sign-up/email", { name: "Ada", ...credentials })).status).toBe(200);
+    // Skip the inbox: mark the address verified directly, then sign in.
+    await ctx.database.db
+      .update(users)
+      .set({ emailVerified: true })
+      .where(eq(users.email, credentials.email));
+    const response = await call("/sign-in/email", credentials);
     expect(response.status).toBe(200);
     const cookie = response.headers.getSetCookie().find((c) => c.includes("session_token"));
     expect(cookie).toMatch(/^__Secure-taskplanner\.session_token=/);
     expect(cookie).toMatch(/; Secure/);
     expect(cookie).toMatch(/; HttpOnly/);
     expect(cookie).toMatch(/; SameSite=Lax/);
-    // The account really exists and has its workspace (same database).
-    const [user] = await ctx.database.db
-      .select()
-      .from(users)
-      .where(eq(users.email, "ada@example.test"));
-    expect(user).toBeDefined();
   });
 });

@@ -29,6 +29,34 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...REQUIRED, PORT: "http" })).toThrow(/PORT/);
   });
 
+  it("defaults to printing emails locally, and refuses that for a deployed app", () => {
+    expect(loadConfig(REQUIRED).EMAIL_TRANSPORT).toBe("console");
+    const deployed = {
+      ...REQUIRED,
+      NODE_ENV: "production",
+      APP_ORIGIN: "https://tasks.example.com",
+    };
+    expect(() => loadConfig(deployed)).toThrow(/EMAIL_TRANSPORT/);
+    // The production build run locally (docker compose) may still print emails.
+    const local = { ...REQUIRED, NODE_ENV: "production", APP_ORIGIN: "http://localhost:8080" };
+    expect(loadConfig(local).EMAIL_TRANSPORT).toBe("console");
+  });
+
+  it("requires an API key for the resend transport", () => {
+    expect(() => loadConfig({ ...REQUIRED, EMAIL_TRANSPORT: "resend" })).toThrow(/RESEND_API_KEY/);
+    expect(() =>
+      loadConfig({ ...REQUIRED, EMAIL_TRANSPORT: "resend", RESEND_API_KEY: "" }),
+    ).toThrow(/RESEND_API_KEY/);
+    expect(loadConfig({ ...REQUIRED, RESEND_API_KEY: "" }).RESEND_API_KEY).toBeUndefined();
+    const config = loadConfig({
+      ...REQUIRED,
+      NODE_ENV: "production",
+      EMAIL_TRANSPORT: "resend",
+      RESEND_API_KEY: "re_123",
+    });
+    expect(config.EMAIL_TRANSPORT).toBe("resend");
+  });
+
   it("refuses to start without a strong enough AUTH_SECRET", () => {
     expect(() => loadConfig({ DATABASE_URL: REQUIRED.DATABASE_URL })).toThrow(/AUTH_SECRET/);
     expect(() => loadConfig({ ...REQUIRED, AUTH_SECRET: "too-short" })).toThrow(

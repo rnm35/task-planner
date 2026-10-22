@@ -2,11 +2,12 @@ import { buildApp } from "./app";
 import { createAuth } from "./auth";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDatabase } from "./db/client";
+import { emailSenderFromConfig } from "./email";
 
 loadDotEnv();
 const config = loadConfig();
 const { db, pool } = createDatabase(config.DATABASE_URL);
-const auth = createAuth(db, config);
+const auth = createAuth(db, config, emailSenderFromConfig(config));
 
 const app = await buildApp({ config, db, auth });
 

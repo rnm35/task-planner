@@ -14,7 +14,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { authClient, authErrorMessage } from "@/lib/auth-client";
+import { authClient, authErrorMessage, EMAIL_VERIFIED_PATH } from "@/lib/auth-client";
 import AuthLayout from "./auth-layout";
 
 export default function SignInPage() {
@@ -28,7 +28,8 @@ export default function SignInPage() {
 
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
-    const result = await authClient.signIn.email(values);
+    // If the address is unconfirmed, the server emails a fresh link to the confirmation page.
+    const result = await authClient.signIn.email({ ...values, callbackURL: EMAIL_VERIFIED_PATH });
     if (result.error) {
       setError(authErrorMessage(result.error));
       return;
@@ -86,6 +87,11 @@ export default function SignInPage() {
           >
             Sign in
           </Button>
+          <p className="text-center text-sm">
+            <Link to="/forgot-password" className="text-primary underline-offset-4 hover:underline">
+              Forgot your password?
+            </Link>
+          </p>
           <p className="text-center text-sm text-muted-foreground">
             New here?{" "}
             <Link

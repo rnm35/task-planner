@@ -33,12 +33,42 @@ const configSchema = z.object({
    * that state-changing requests must come from (CSRF check).
    */
   APP_ORIGIN: z.url().default("http://localhost:5173"),
+  /** How emails (verification, password reset) are sent: printed locally, or via Resend. */
+  EMAIL_TRANSPORT: z.enum(["console", "resend"]).default("console"),
+  /** Sender address, e.g. "Task Planner <no-reply@tasks.example.com>" (a domain verified in Resend). */
+  EMAIL_FROM: z.string().min(3).default("Task Planner <no-reply@localhost>"),
+  // An empty value (e.g. `RESEND_API_KEY=` in a compose file) counts as unset.
+  RESEND_API_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value || undefined),
+});
+
+/** Cross-field rules that a per-field schema can't express. */
+const configSchemaWithRules = configSchema.superRefine((config, ctx) => {
+  // A real deployment must actually deliver email (sign-up can't complete otherwise). Running the
+  // production build locally (docker compose, APP_ORIGIN on localhost) may still print them.
+  const local = ["localhost", "127.0.0.1"].includes(new URL(config.APP_ORIGIN).hostname);
+  if (config.NODE_ENV === "production" && config.EMAIL_TRANSPORT === "console" && !local) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["EMAIL_TRANSPORT"],
+      message: "the console transport only prints emails; use resend for a deployed app",
+    });
+  }
+  if (config.EMAIL_TRANSPORT === "resend" && !config.RESEND_API_KEY) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["RESEND_API_KEY"],
+      message: "required when EMAIL_TRANSPORT=resend",
+    });
+  }
 });
 
 export type Config = z.infer<typeof configSchema>;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const result = configSchema.safeParse(env);
+  const result = configSchemaWithRules.safeParse(env);
   if (!result.success) {
     throw new Error(`Invalid environment configuration:\n${z.prettifyError(result.error)}`);
   }

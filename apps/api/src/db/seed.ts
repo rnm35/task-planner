@@ -213,6 +213,8 @@ export async function seed(
           .values({ email, displayName: "Demo User" })
           .returning({ id: users.id });
     if (!user) throw new Error("failed to create demo user");
+    // Sign-in requires a verified email; the demo address has no real inbox.
+    await tx.update(users).set({ emailVerified: true }).where(eq(users.id, user.id));
 
     // Better Auth's convention for email + password logins: provider 'credential', account id =
     // user id. Replacing the row resets the password on every seed.

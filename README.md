@@ -6,17 +6,19 @@ priorities with per-column priority sorting, due dates, and a **month calendar**
 This started as BSc coursework (React + Express + MySQL) and is being rebuilt step by step into a
 production-grade, multi-user app. The original version is the first commit in this repository.
 
-> **Status:** the foundation rebuild is complete, and **email + password accounts with two-step
-> verification (TOTP)** have landed. The data model and API are multi-tenant (workspaces,
-> memberships, roles, and authorisation on every request). Email verification, invites and rate
-> limiting are next. Nothing is deployed yet.
+> **Status:** the foundation rebuild is complete, and **accounts** have landed: email +
+> password with email verification, password reset, and two-step verification (TOTP). The data
+> model and API are multi-tenant (workspaces, memberships, roles, and authorisation on every
+> request). Invites and rate limiting are next. Nothing is deployed yet.
 
 ---
 
 ## Features (implemented and tested)
 
-- **Accounts**: sign up with name, email and password (you get your own workspace), sign in,
-  sign out, and **sign out of all devices**.
+- **Accounts**: sign up with name, email and password, then confirm the address from the
+  emailed link (you get your own workspace). Sign in, sign out, and **sign out of all devices**.
+- **Password reset** by emailed link (single use, 1 hour). It signs out every device and sends a
+  "password changed" notice.
 - **Two-step verification**: set up an authenticator app by scanning a QR code, confirm with a
   code, and get 10 one-time recovery codes. Sign-in then needs the password plus a code. Recovery
   codes can be regenerated, and MFA turned off, after re-entering the password.
@@ -74,6 +76,11 @@ tiers.
   been confirmed, so a mis-scanned QR code can't lock anyone out. With MFA on, a correct password
   creates no session, only a short-lived signed challenge cookie: 5 attempts per challenge, and
   10 wrong codes in a row lock MFA for the account for 15 minutes.
+- **Email.** Verification is required before the first session. Sign-up and password reset
+  answer identically whether or not an account exists (no account enumeration); the real owner
+  gets an email instead. Reset tokens are random, single use, expire after an hour, and are
+  stored hashed. Emails go out in the background (a console transport prints them locally;
+  Resend in production), and user-supplied text in them is HTML-escaped.
 - **CSRF.** Three layers: SameSite=Lax cookies; every cookie-carrying POST/PATCH/DELETE must
   have an `Origin` (or `Referer`) from the app's own origin; and bodies must be JSON, which
   HTML forms can't send and cross-site scripts can't send without a CORS preflight we refuse.
@@ -98,9 +105,10 @@ tiers.
 ## API overview
 
 Authentication endpoints are served by Better Auth under `/api/auth` (`POST /sign-up/email`,
-`/sign-in/email`, `/sign-out`, `/revoke-sessions`, `/two-factor/enable`, `/two-factor/verify-totp`,
+`/sign-in/email`, `/sign-out`, `/revoke-sessions`, `/send-verification-email`,
+`/request-password-reset`, `/reset-password`, `/two-factor/enable`, `/two-factor/verify-totp`,
 `/two-factor/verify-backup-code`, `/two-factor/generate-backup-codes`, `/two-factor/disable`;
-`GET /get-session`). Every `/api/v1` endpoint
+`GET /get-session`, `/verify-email`, `/reset-password/:token`). Every `/api/v1` endpoint
 requires a session cookie (401 otherwise).
 
 Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI JSON at
@@ -156,8 +164,9 @@ pnpm db:seed
 pnpm dev
 ```
 
-Open http://localhost:5173 and create an account, or sign in as `demo@taskplanner.local` with
-your `DEMO_USER_PASSWORD`. The Vite dev server proxies `/api` to the API on port 3000, so the
+Open http://localhost:5173 and create an account (the confirmation email, with its link, is
+printed in the `pnpm dev` terminal), or sign in as `demo@taskplanner.local` with your
+`DEMO_USER_PASSWORD`. The Vite dev server proxies `/api` to the API on port 3000, so the
 session cookie is same-origin. `pnpm db:seed` gives the demo user the original sample data
 (2 boards, 20 tasks, due May–June 2024) and can be re-run to reset it.
 
@@ -181,12 +190,12 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 
 | Package           | Tests                                                      |
 | ----------------- | ---------------------------------------------------------- |
-| `packages/shared` | 48 unit (schemas, date helpers in 5 timezones)             |
+| `packages/shared` | 49 unit (schemas, date helpers in 5 timezones)             |
 | `apps/web`        | 17 unit (API client, sorting without mutation, form ↔ API) |
-| `apps/api`        | 39 unit + 146 integration against a real PostgreSQL        |
+| `apps/api`        | 47 unit + 165 integration against a real PostgreSQL        |
 
-250 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (22 Oct 2026). The full run took about 54 s, almost all of it in the API
+278 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 57 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -195,12 +204,17 @@ regression test per bug found in the original version. Authentication tests use 
 cookies: cookie attributes, password hashing, sign-out and revoke-all, forged and expired
 sessions, and CSRF rejection. Two-step verification tests compute real TOTP codes from the
 enrolment URI: enrolment, MFA sign-in, attempt limits, account lockout, and single-use recovery
-codes. They start a throwaway embedded
+codes. Email tests read links out of an in-memory outbox and follow them: verification (once
+only, tampered, expired), enumeration-safe sign-up and reset, single-use and expiring reset
+tokens, and open-redirect checks. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
 ## Limitations and roadmap
 
-- No email verification, password reset, invites, rate limiting or passkeys yet (planned next).
+- No invites, rate limiting or passkeys yet (planned next). Until rate limiting lands, the
+  "resend link" and "reset password" endpoints can be used to send many emails to one address.
+- Email delivery through Resend is implemented and unit-tested against a mocked API, but hasn't
+  been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
 - No drag-and-drop, real-time sync or conflict detection yet.

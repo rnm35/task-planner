@@ -4,6 +4,7 @@ import { afterAll, beforeEach, inject } from "vitest";
 import { buildApp, type App } from "../src/app";
 import { createAuth, type Auth, type AuthConfig } from "../src/auth";
 import { createDatabase, type Database } from "../src/db/client";
+import { captureEmailSender, type EmailMessage } from "../src/email";
 import { memberships, users, workspaces } from "../src/db/schema";
 import type { ActorResolver } from "../src/http/actor";
 
@@ -35,18 +36,23 @@ export interface TestContext {
   app: App;
   auth: Auth;
   database: Database;
+  /** Every email the app "sent" during the current test (newest last). */
+  emails: EmailMessage[];
 }
 
-/** One app + pool per test file; every table is emptied before each test. */
+/** One app + pool per test file; every table and the email outbox are emptied before each test. */
 export function setupIntegration(options: { sessions?: boolean } = {}): TestContext {
   const context = {} as TestContext;
+  const outbox = captureEmailSender();
+  context.emails = outbox.sent;
   let initialised: Promise<void> | undefined;
 
   beforeEach(async () => {
+    outbox.sent.length = 0;
     initialised ??= (async () => {
       context.database = createDatabase(inject("databaseUrl"), { max: 4 });
       const config = testConfig();
-      context.auth = createAuth(context.database.db, config);
+      context.auth = createAuth(context.database.db, config, outbox);
       context.app = await buildApp({
         config,
         db: context.database.db,

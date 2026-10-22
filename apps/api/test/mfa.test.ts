@@ -6,6 +6,7 @@ import { twoFactors, verifications } from "../src/db/schema";
 import {
   authHelpers,
   cookieFrom,
+  linkIn,
   PASSWORD,
   SESSION_COOKIE,
   sessionCookie,
@@ -18,7 +19,7 @@ import { setupIntegration } from "./helpers";
  * the way an authenticator app does (otpauth library) from the otpauth:// URI the server returns.
  */
 const ctx = setupIntegration({ sessions: true });
-const { post, signIn, me, newUser } = authHelpers(ctx);
+const { post, signIn, me, newUser, lastEmailTo, followLink } = authHelpers(ctx);
 
 const EMAIL = "ada@example.test";
 
@@ -297,6 +298,32 @@ describe("recovery codes", () => {
       await startChallenge(),
     );
     expect(current.statusCode).toBe(200);
+  });
+});
+
+describe("password reset with MFA on", () => {
+  it("doesn't bypass MFA: the new password still needs a code", async () => {
+    const { totp } = await enrolledUser();
+    await post("/api/auth/request-password-reset", { email: EMAIL, redirectTo: "/reset-password" });
+    const redirect = await followLink(linkIn(lastEmailTo(EMAIL, "Reset")));
+    const token = new URL(redirect.headers.location as string, "http://app.test").searchParams.get(
+      "token",
+    );
+    const reset = await post("/api/auth/reset-password", {
+      token,
+      newPassword: "a brand new passphrase",
+    });
+    expect(reset.statusCode).toBe(200);
+
+    const signInResponse = await signIn(EMAIL, "a brand new passphrase");
+    expect(signInResponse.json()).toMatchObject({ twoFactorRedirect: true });
+    const challenge = cookieFrom(signInResponse, TWO_FACTOR_COOKIE);
+    const verified = await post(
+      "/api/auth/two-factor/verify-totp",
+      { code: totp.generate() },
+      challenge,
+    );
+    expect(verified.statusCode).toBe(200);
   });
 });
 

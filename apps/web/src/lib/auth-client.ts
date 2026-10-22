@@ -26,7 +26,16 @@ const MESSAGES: Record<string, string> = {
   TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE: "Too many attempts. Please sign in again.",
   ACCOUNT_TEMPORARILY_LOCKED: "Too many incorrect codes. Please wait 15 minutes and try again.",
   INVALID_TWO_FACTOR_COOKIE: "This sign-in has expired. Please sign in again.",
+  EMAIL_NOT_VERIFIED:
+    "Please confirm your email address first. We've just sent you a new link; check your inbox.",
+  INVALID_TOKEN: "This link is invalid or has already been used.",
+  TOKEN_EXPIRED: "This link has expired.",
 };
+
+/** Where verification links send the browser after confirming (see EmailVerified page). */
+export const EMAIL_VERIFIED_PATH = "/email-verified";
+/** Where password-reset links send the browser (see ResetPassword page). */
+export const RESET_PASSWORD_PATH = "/reset-password";
 
 /** Better Auth reports errors as `{ code?, message?, status }`; turn them into a user message. */
 export function authErrorMessage(error: {

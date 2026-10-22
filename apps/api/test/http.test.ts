@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { createAuth } from "../src/auth";
 import { createDatabase } from "../src/db/client";
+import { captureEmailSender } from "../src/email";
 import { ownerWithBoard, setupIntegration, testConfig } from "./helpers";
 
 const ctx = setupIntegration();
@@ -20,7 +21,7 @@ describe("health probes", () => {
     const app = await buildApp({
       config,
       db: unreachable.db,
-      auth: createAuth(unreachable.db, config),
+      auth: createAuth(unreachable.db, config, captureEmailSender()),
       resolveActor: async () => null,
     });
     try {

@@ -45,6 +45,10 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in .env}
       # The browser loads the app from nginx on :8080, which proxies /api here.
       APP_ORIGIN: http://localhost:8080
+      # Emails (with their links) print to `docker compose logs api` unless Resend is configured.
+      EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-console}
+      EMAIL_FROM: ${EMAIL_FROM:-Task Planner <no-reply@localhost>}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
     ports:
       - "3000:3000"
     depends_on:

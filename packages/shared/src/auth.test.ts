@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { recoveryCodeSchema, signUpBodySchema, totpCodeSchema } from "./auth";
+import {
+  recoveryCodeSchema,
+  resetPasswordFormSchema,
+  signUpBodySchema,
+  totpCodeSchema,
+} from "./auth";
 
 describe("signUpBodySchema", () => {
   it("enforces the password length policy without composition rules", () => {
@@ -30,5 +35,18 @@ describe("recoveryCodeSchema", () => {
 
   it.each(["aB3dE9xYz1", "aB3d-9xYz1", "aB3dE-9xYz1!", "123456"])("rejects %j", (value) => {
     expect(recoveryCodeSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe("resetPasswordFormSchema", () => {
+  it("applies the password policy and requires both entries to match", () => {
+    const ok = { password: "a long enough phrase", confirmPassword: "a long enough phrase" };
+    expect(resetPasswordFormSchema.safeParse(ok).success).toBe(true);
+    expect(resetPasswordFormSchema.safeParse({ ...ok, confirmPassword: "different" }).success).toBe(
+      false,
+    );
+    expect(
+      resetPasswordFormSchema.safeParse({ password: "short", confirmPassword: "short" }).success,
+    ).toBe(false);
   });
 });
