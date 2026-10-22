@@ -1,0 +1,130 @@
+import { TASK_STATUSES, type TaskStatus } from "@taskplanner/shared";
+import { Filter } from "lucide-react";
+import { useState } from "react";
+import { useParams } from "react-router";
+import AddTaskDialog from "@/components/custom/add-task-dialog";
+import AppHeader from "@/components/custom/app-header";
+import BoardActions from "@/components/custom/board-actions";
+import TaskCard from "@/components/custom/task-card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ApiError, errorMessage } from "@/lib/api";
+import { useBoard, useBoardTasks } from "@/lib/queries";
+import { groupByStatus, sortByPriority, STATUS_LABELS, type PrioritySort } from "@/lib/tasks";
+
+const COLUMN_COLOURS: Record<TaskStatus, { dot: string; button: string }> = {
+  todo: { dot: "bg-yellow-500", button: "bg-yellow-500 hover:bg-yellow-600" },
+  inprogress: { dot: "bg-pink-500", button: "bg-pink-500 hover:bg-pink-600" },
+  done: { dot: "bg-green-500", button: "bg-green-500 hover:bg-green-600" },
+};
+
+const DEFAULT_SORTS: Record<TaskStatus, PrioritySort> = {
+  todo: "board",
+  inprogress: "board",
+  done: "board",
+};
+
+export default function BoardPage() {
+  const { boardId = "" } = useParams();
+  const board = useBoard(boardId);
+  const tasks = useBoardTasks(boardId);
+  const [sorts, setSorts] = useState(DEFAULT_SORTS);
+
+  if (board.isError) {
+    const notFound = board.error instanceof ApiError && board.error.status === 404;
+    return (
+      <div className="flex flex-col">
+        <AppHeader />
+        <p className="p-6 text-muted-foreground">
+          {notFound
+            ? "This board doesn't exist or you don't have access to it."
+            : errorMessage(board.error)}
+        </p>
+      </div>
+    );
+  }
+
+  const columns = groupByStatus(tasks.data ?? []);
+  const total = tasks.data?.length ?? 0;
+
+  return (
+    <div className="flex flex-col">
+      <AppHeader title={board.data?.name}>
+        <AddTaskDialog boardId={boardId} disabled={!board.data} />
+        {board.data && <BoardActions board={board.data} />}
+      </AppHeader>
+
+      <main className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6">
+        <div className="flex items-center gap-3 uppercase">
+          {TASK_STATUSES.map((status) => (
+            <div key={status} className="flex flex-1 items-center justify-between space-x-2">
+              <Badge variant="secondary" className="px-4 py-2">
+                <div className={`mr-2 h-4 w-4 rounded-full ${COLUMN_COLOURS[status].dot}`}></div>
+                {STATUS_LABELS[status]} ({columns[status].length})
+              </Badge>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button className="w-fit bg-transparent hover:bg-transparent">
+                    <Badge
+                      className={`cursor-pointer px-5 py-1 text-white ${COLUMN_COLOURS[status].button}`}
+                    >
+                      <Filter className="h-5 w-5" />
+                      <span className="sr-only">Sort {STATUS_LABELS[status]} by priority</span>
+                    </Badge>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent className="w-56">
+                  <DropdownMenuLabel>Sort by priority</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuRadioGroup
+                    value={sorts[status]}
+                    onValueChange={(value) =>
+                      setSorts((current) => ({ ...current, [status]: value as PrioritySort }))
+                    }
+                  >
+                    <DropdownMenuRadioItem value="board">Board order</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="high_to_low">High to Low</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="low_to_high">Low to High</DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          ))}
+        </div>
+
+        {tasks.isError && <p className="text-destructive">{errorMessage(tasks.error)}</p>}
+
+        {tasks.isSuccess && total > 0 && (
+          <div className="flex flex-1 gap-5 rounded-lg border border-dashed p-3 shadow-sm">
+            {TASK_STATUSES.map((status) => (
+              <div key={status} className="flex-1 space-y-3">
+                {sortByPriority(columns[status], sorts[status]).map((task) => (
+                  <TaskCard key={task.id} task={task} />
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tasks.isSuccess && total === 0 && (
+          <div className="my-16 flex flex-col items-center gap-1 space-y-3 text-center">
+            <h3 className="text-2xl font-bold tracking-tight">You have no tasks</h3>
+            <p className="text-sm text-muted-foreground">
+              Add tasks to this board with the button below.
+            </p>
+            <AddTaskDialog boardId={boardId} disabled={!board.data} />
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

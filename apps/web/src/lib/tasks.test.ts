@@ -1,0 +1,63 @@
+import type { Task } from "@taskplanner/shared";
+import { describe, expect, it } from "vitest";
+import { groupByStatus, sortByPriority } from "./tasks";
+
+function task(id: string, priority: Task["priority"], status: Task["status"] = "todo"): Task {
+  return {
+    id,
+    boardId: "b",
+    title: id,
+    description: "",
+    status,
+    priority,
+    dueDate: null,
+    position: id,
+    version: 1,
+    createdBy: null,
+    createdAt: "2024-01-01T00:00:00.000Z",
+    updatedAt: "2024-01-01T00:00:00.000Z",
+  };
+}
+
+describe("sortByPriority", () => {
+  const tasks = Object.freeze([
+    task("a", "low"),
+    task("b", "high"),
+    task("c", "medium"),
+    task("d", "high"),
+  ]);
+
+  it("does not mutate the input array (the original sorted cached query data in place)", () => {
+    const before = [...tasks];
+    sortByPriority(tasks, "high_to_low");
+    sortByPriority(tasks, "low_to_high");
+    expect(tasks).toEqual(before); // also: frozen, so an in-place sort would have thrown
+  });
+
+  it("sorts high to low, keeping board order for ties", () => {
+    expect(sortByPriority(tasks, "high_to_low").map((t) => t.id)).toEqual(["b", "d", "c", "a"]);
+  });
+
+  it("sorts low to high", () => {
+    expect(sortByPriority(tasks, "low_to_high").map((t) => t.id)).toEqual(["a", "c", "b", "d"]);
+  });
+
+  it("returns a copy in board order", () => {
+    const result = sortByPriority(tasks, "board");
+    expect(result).toEqual(tasks);
+    expect(result).not.toBe(tasks);
+  });
+});
+
+describe("groupByStatus", () => {
+  it("puts every task in its column and keeps order", () => {
+    const columns = groupByStatus([
+      task("1", "low", "done"),
+      task("2", "low", "todo"),
+      task("3", "low", "done"),
+    ]);
+    expect(columns.todo.map((t) => t.id)).toEqual(["2"]);
+    expect(columns.inprogress).toEqual([]);
+    expect(columns.done.map((t) => t.id)).toEqual(["1", "3"]);
+  });
+});

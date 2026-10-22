@@ -1,0 +1,147 @@
+import { TASK_PRIORITIES, TASK_STATUSES, WORKSPACE_ROLES } from "@taskplanner/shared";
+import { sql } from "drizzle-orm";
+import {
+  check,
+  customType,
+  date,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+/*
+ * Data model
+ *
+ *   users ──< memberships >── workspaces ──< boards ──< tasks
+ *
+ * - A workspace is the tenant boundary. Every read or write of a board or task is authorised by
+ *   joining through `memberships` for the calling user (see services/authz.ts).
+ * - Primary keys are random UUIDs (gen_random_uuid), so IDs can't be enumerated.
+ * - Enum-like columns are `text` + CHECK rather than Postgres ENUM types: adding or removing a
+ *   value is then a normal migration, and the allowed values come from the same constants as the
+ *   Zod schemas in packages/shared.
+ * - Deleting a workspace cascades to boards and tasks; deleting a user removes their memberships
+ *   but keeps the content they created (created_by is set to NULL).
+ */
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
+
+const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
+
+/**
+ * Text compared byte-wise. Fractional-index keys ("a0", "a0V", "a1") must sort by code point; a
+ * locale collation such as en_US would order "a0V" and "a0v" differently and break the order.
+ */
+const binaryText = customType<{ data: string }>({
+  dataType: () => 'text COLLATE "C"',
+});
+
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // Stored as entered for display; uniqueness is case-insensitive via the lower(email) index.
+    email: text("email").notNull(),
+    displayName: text("display_name").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("users_email_lower_key").on(sql`lower(${t.email})`),
+    check("users_email_check", sql`char_length(${t.email}) between 3 and 320`),
+    check("users_display_name_check", sql`char_length(${t.displayName}) between 1 and 100`),
+  ],
+);
+
+export const workspaces = pgTable(
+  "workspaces",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [check("workspaces_name_check", sql`char_length(btrim(${t.name})) between 1 and 100`)],
+);
+
+export const memberships = pgTable(
+  "memberships",
+  {
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role", { enum: WORKSPACE_ROLES }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // The composite PK also serves "members of workspace X"; this index serves "workspaces of user Y".
+    primaryKey({ columns: [t.workspaceId, t.userId] }),
+    index("memberships_user_id_idx").on(t.userId),
+    check("memberships_role_check", sql`${t.role} in (${inList(WORKSPACE_ROLES)})`),
+  ],
+);
+
+export const boards = pgTable(
+  "boards",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("boards_workspace_id_idx").on(t.workspaceId),
+    check("boards_name_check", sql`char_length(btrim(${t.name})) between 1 and 100`),
+  ],
+);
+
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    boardId: uuid("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description").notNull().default(""),
+    status: text("status", { enum: TASK_STATUSES }).notNull(),
+    priority: text("priority", { enum: TASK_PRIORITIES }).notNull(),
+    // `mode: "string"` keeps the value as "YYYY-MM-DD" end to end; no JS Date, so no timezone.
+    dueDate: date("due_date", { mode: "string" }),
+    position: binaryText("position").notNull(),
+    version: integer("version").notNull().default(1),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    // Serves "tasks of a board in column order" and guarantees no two tasks share a slot.
+    uniqueIndex("tasks_board_status_position_key").on(t.boardId, t.status, t.position),
+    // Serves the calendar view (due dates within a month).
+    index("tasks_due_date_idx").on(t.dueDate),
+    check("tasks_title_check", sql`char_length(btrim(${t.title})) between 1 and 200`),
+    check("tasks_description_check", sql`char_length(${t.description}) <= 5000`),
+    check("tasks_status_check", sql`${t.status} in (${inList(TASK_STATUSES)})`),
+    check("tasks_priority_check", sql`${t.priority} in (${inList(TASK_PRIORITIES)})`),
+    check("tasks_position_check", sql`${t.position} <> ''`),
+    check("tasks_version_check", sql`${t.version} >= 1`),
+  ],
+);
+
+export type UserRow = typeof users.$inferSelect;
+export type WorkspaceRow = typeof workspaces.$inferSelect;
+export type BoardRow = typeof boards.$inferSelect;
+export type TaskRow = typeof tasks.$inferSelect;

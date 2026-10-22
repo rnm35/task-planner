@@ -1,0 +1,62 @@
+import type { Board, CreateBoardBody, UpdateBoardBody } from "@taskplanner/shared";
+import type { Db } from "../db/client";
+import { NotFoundError } from "../errors";
+import type { Actor } from "../http/actor";
+import * as boardsRepo from "../repositories/boards";
+import { deleteTasksForBoard } from "../repositories/tasks";
+import { findMembership } from "../repositories/workspaces";
+import { authorize } from "./authz";
+import { toBoardDto } from "./mappers";
+
+/**
+ * Board use cases. Every method starts by loading the target together with the caller's role and
+ * passing it through `authorize`, so there is no code path that touches a board without an
+ * authorisation decision.
+ */
+export class BoardService {
+  constructor(private readonly db: Db) {}
+
+  async list(actor: Actor, workspaceId: string): Promise<Board[]> {
+    authorize(await findMembership(this.db, workspaceId, actor.userId), "read", "Workspace");
+    const rows = await boardsRepo.listBoards(this.db, workspaceId);
+    return rows.map(toBoardDto);
+  }
+
+  async create(actor: Actor, workspaceId: string, body: CreateBoardBody): Promise<Board> {
+    authorize(await findMembership(this.db, workspaceId, actor.userId), "write", "Workspace");
+    const row = await boardsRepo.insertBoard(this.db, {
+      workspaceId,
+      name: body.name,
+      createdBy: actor.userId,
+    });
+    return toBoardDto(row);
+  }
+
+  async get(actor: Actor, boardId: string): Promise<Board> {
+    const board = authorize(await this.findWithRole(actor, boardId), "read", "Board");
+    return toBoardDto(board);
+  }
+
+  async rename(actor: Actor, boardId: string, body: UpdateBoardBody): Promise<Board> {
+    authorize(await this.findWithRole(actor, boardId), "write", "Board");
+    const row = await boardsRepo.renameBoard(this.db, boardId, body.name);
+    // Deleted between the check and the update.
+    if (!row) throw new NotFoundError("Board");
+    return toBoardDto(row);
+  }
+
+  async delete(actor: Actor, boardId: string): Promise<void> {
+    authorize(await this.findWithRole(actor, boardId), "write", "Board");
+    await boardsRepo.deleteBoard(this.db, boardId);
+  }
+
+  /** Deletes every task on the board and returns how many were removed. */
+  async clear(actor: Actor, boardId: string): Promise<number> {
+    authorize(await this.findWithRole(actor, boardId), "write", "Board");
+    return deleteTasksForBoard(this.db, boardId);
+  }
+
+  private findWithRole(actor: Actor, boardId: string) {
+    return boardsRepo.findBoardWithRole(this.db, boardId, actor.userId);
+  }
+}

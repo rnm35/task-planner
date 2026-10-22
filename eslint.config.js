@@ -1,0 +1,84 @@
+// @ts-check
+import js from "@eslint/js";
+import pluginQuery from "@tanstack/eslint-plugin-query";
+import prettier from "eslint-config-prettier";
+import reactHooks from "eslint-plugin-react-hooks";
+import reactRefresh from "eslint-plugin-react-refresh";
+import globals from "globals";
+import tseslint from "typescript-eslint";
+
+export default tseslint.config(
+  {
+    ignores: [
+      "**/dist/**",
+      "**/coverage/**",
+      "**/node_modules/**",
+      "apps/api/src/db/migrations/**",
+    ],
+  },
+  js.configs.recommended,
+  // Type-aware rules catch async mistakes (floating promises, misused promises) that matter in
+  // request handlers and React event handlers.
+  ...tseslint.configs.recommendedTypeChecked,
+  {
+    languageOptions: {
+      parserOptions: {
+        projectService: {
+          // Config files that aren't part of any package's main tsconfig.
+          allowDefaultProject: ["*.js", "apps/*/*.js", "apps/*/*.mjs"],
+        },
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+      ],
+      // Fastify plugins and actor resolvers are async by interface even when they don't await.
+      "@typescript-eslint/require-await": "off",
+      // Logging goes through pino (API); the original logged every request body with console.log.
+      "no-console": ["error", { allow: ["info", "warn", "error"] }],
+    },
+  },
+  {
+    files: ["apps/api/**/*.{ts,mjs}", "packages/**/*.ts", "*.js"],
+    languageOptions: { globals: globals.node },
+  },
+  {
+    // The web app's build config is type-checked by its own tsconfig (Node types, no DOM).
+    files: ["apps/web/vite.config.ts", "apps/web/tailwind.config.ts"],
+    languageOptions: {
+      parserOptions: { projectService: false, project: "apps/web/tsconfig.node.json" },
+    },
+  },
+  {
+    files: ["apps/web/src/**/*.{ts,tsx}"],
+    languageOptions: { globals: globals.browser },
+    plugins: { "react-hooks": reactHooks, "react-refresh": reactRefresh },
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+      "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
+      "no-console": "error",
+    },
+  },
+  ...pluginQuery.configs["flat/recommended"],
+  {
+    // Tests poke at loosely typed JSON responses; requiring full typing there adds noise only.
+    files: ["**/*.test.ts", "apps/api/test/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-unsafe-assignment": "off",
+      "@typescript-eslint/no-unsafe-member-access": "off",
+      "@typescript-eslint/no-unsafe-call": "off",
+      "@typescript-eslint/no-unsafe-argument": "off",
+      "@typescript-eslint/no-non-null-assertion": "off",
+      "no-console": "off",
+    },
+  },
+  {
+    files: ["**/*.js", "**/*.mjs"],
+    ...tseslint.configs.disableTypeChecked,
+  },
+  prettier,
+);

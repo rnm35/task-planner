@@ -1,0 +1,61 @@
+# Local stack.
+#   docker compose up -d db          # just Postgres, for `pnpm dev`
+#   docker compose up --build        # everything: http://localhost:8080 (web), :3000 (API)
+# Values come from .env (see .env.example), with the defaults below.
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-taskplanner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taskplanner}
+      POSTGRES_DB: ${POSTGRES_DB:-taskplanner}
+    ports:
+      - "5432:5432"
+    volumes:
+      # Postgres 18 images keep data under /var/lib/postgresql/<major>/; mount the parent.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # One-shot: applies migrations (and seeds the demo data), then exits.
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ["sh", "-c", "node dist/migrate.js && node dist/seed.js"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-taskplanner}:${POSTGRES_PASSWORD:-taskplanner}@db:5432/${POSTGRES_DB:-taskplanner}
+      SINGLE_USER_EMAIL: ${SINGLE_USER_EMAIL:-demo@taskplanner.local}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-taskplanner}:${POSTGRES_PASSWORD:-taskplanner}@db:5432/${POSTGRES_DB:-taskplanner}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SINGLE_USER_EMAIL: ${SINGLE_USER_EMAIL:-demo@taskplanner.local}
+    ports:
+      - "3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
