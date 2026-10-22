@@ -1,0 +1,37 @@
+import type { FastifyPluginAsync } from "fastify";
+import { fromNodeHeaders } from "better-auth/node";
+import type { Auth } from "../../auth";
+
+/**
+ * Mounts Better Auth's endpoints (/api/auth/sign-up/email, /sign-in/email, /sign-out,
+ * /revoke-sessions, /get-session, ...). Better Auth speaks the web-standard Request/Response
+ * API, so this adapter converts Fastify's request into a Request and copies the Response back,
+ * keeping every Set-Cookie header separate (a joined Set-Cookie header would be corrupted).
+ */
+export const authRoutes: FastifyPluginAsync<{ auth: Auth }> = async (app, { auth }) => {
+  app.route({
+    method: ["GET", "POST"],
+    url: "/api/auth/*",
+    // Better Auth documents its own endpoints; keep them out of our OpenAPI document.
+    schema: { hide: true },
+    handler: async (request, reply) => {
+      const url = new URL(request.url, `${request.protocol}://${request.host}`);
+      const response = await auth.handler(
+        new Request(url, {
+          method: request.method,
+          headers: fromNodeHeaders(request.headers),
+          body: request.body === undefined ? undefined : JSON.stringify(request.body),
+        }),
+      );
+
+      reply.status(response.status);
+      response.headers.forEach((value, key) => {
+        if (key !== "set-cookie") reply.header(key, value);
+      });
+      const cookies = response.headers.getSetCookie();
+      if (cookies.length > 0) reply.header("set-cookie", cookies);
+      const body = await response.text();
+      return reply.send(body.length > 0 ? body : null);
+    },
+  });
+};

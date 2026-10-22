@@ -22,8 +22,17 @@ const configSchema = z.object({
         .map((origin) => origin.trim())
         .filter(Boolean),
     ),
-  /** Single-user mode: every request acts as this (seeded) user until authentication is added. */
-  SINGLE_USER_EMAIL: z.email().default("demo@taskplanner.local"),
+  /**
+   * Key for signing session cookies (HMAC) and encrypting auth state. Rotating it signs everyone
+   * out. Generate with `openssl rand -base64 32`.
+   */
+  AUTH_SECRET: z.string().min(32, "AUTH_SECRET must be at least 32 characters"),
+  /**
+   * The origin users load the web app from, e.g. https://tasks.example.com. The API is served
+   * under the same origin (/api is proxied), so this is also the auth base URL, and the origin
+   * that state-changing requests must come from (CSRF check).
+   */
+  APP_ORIGIN: z.url().default("http://localhost:5173"),
 });
 
 export type Config = z.infer<typeof configSchema>;

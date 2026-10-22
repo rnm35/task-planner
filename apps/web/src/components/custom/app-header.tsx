@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import BoardNav from "./board-nav";
+import AccountMenu from "./account-menu";
 import ModeToggle from "./mode-toggle";
 
 /** Page header: mobile navigation sheet, page title, theme toggle and page-specific actions. */
@@ -41,6 +42,7 @@ export default function AppHeader({
       </Sheet>
       <div className="w-full flex-1 font-semibold">{title}</div>
       <ModeToggle />
+      <AccountMenu />
       {children}
     </header>
   );

@@ -4,11 +4,11 @@ import { seed } from "../src/db/seed";
 import { as, setupIntegration } from "./helpers";
 
 const ctx = setupIntegration();
-const EMAIL = "demo@taskplanner.local";
+const DEMO = { email: "Demo@TaskPlanner.local", password: "correct horse battery staple" };
 
 describe("seed", () => {
   it("reproduces the original sample data: 2 boards, 20 tasks", async () => {
-    const { userId, workspaceId } = await seed(ctx.database.db, EMAIL);
+    const { userId, workspaceId } = await seed(ctx.database.db, DEMO);
     const api = as(ctx, userId);
 
     const me = (await api.get("/api/v1/me")).json<MeResponse>();
@@ -42,11 +42,11 @@ describe("seed", () => {
   });
 
   it("is re-runnable: replaces the demo workspace and keeps the user's id", async () => {
-    const first = await seed(ctx.database.db, EMAIL);
+    const first = await seed(ctx.database.db, DEMO);
     const api = as(ctx, first.userId);
     await api.post(`/api/v1/workspaces/${first.workspaceId}/boards`, { name: "Scratch" });
 
-    const second = await seed(ctx.database.db, EMAIL);
+    const second = await seed(ctx.database.db, DEMO);
     expect(second.userId).toBe(first.userId);
     const me = (await api.get("/api/v1/me")).json<MeResponse>();
     expect(me.workspaces.map((w) => w.id)).toEqual([second.workspaceId]);

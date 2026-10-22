@@ -1,5 +1,5 @@
 import { and, asc, eq } from "drizzle-orm";
-import type { DbOrTx } from "../db/client";
+import type { Db, DbOrTx } from "../db/client";
 import { memberships, users, workspaces } from "../db/schema";
 
 /*
@@ -31,4 +31,15 @@ export async function findMembership(db: DbOrTx, workspaceId: string, userId: st
     .from(memberships)
     .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, userId)));
   return membership ?? null;
+}
+
+/** A new workspace owned by `userId`. Workspace and membership are created atomically. */
+export async function createPersonalWorkspace(db: Db, userId: string, ownerName: string) {
+  return db.transaction(async (tx) => {
+    const name = `${ownerName.trim().slice(0, 85)}'s workspace`;
+    const [workspace] = await tx.insert(workspaces).values({ name }).returning();
+    if (!workspace) throw new Error("insert into workspaces returned no row");
+    await tx.insert(memberships).values({ workspaceId: workspace.id, userId, role: "owner" });
+    return workspace;
+  });
 }

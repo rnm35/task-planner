@@ -1,6 +1,7 @@
 import { TASK_PRIORITIES, TASK_STATUSES, WORKSPACE_ROLES } from "@taskplanner/shared";
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   customType,
   date,
@@ -46,9 +47,12 @@ export const users = pgTable(
   "users",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    // Stored as entered for display; uniqueness is case-insensitive via the lower(email) index.
+    // Better Auth lower-cases emails on sign-up and sign-in; the lower(email) index also makes
+    // uniqueness case-insensitive for rows written any other way (e.g. the seed).
     email: text("email").notNull(),
     displayName: text("display_name").notNull(),
+    emailVerified: boolean("email_verified").notNull().default(false),
+    image: text("image"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -57,6 +61,74 @@ export const users = pgTable(
     check("users_email_check", sql`char_length(${t.email}) between 3 and 320`),
     check("users_display_name_check", sql`char_length(${t.displayName}) between 1 and 100`),
   ],
+);
+
+/*
+ * Authentication tables, in the shape Better Auth expects (see auth/index.ts for the mapping).
+ *
+ * - sessions: one row per signed-in browser. The cookie holds a random token (signed with
+ *   AUTH_SECRET); every request looks it up here, so deleting rows signs those browsers out
+ *   immediately. That is what "log out everywhere" does.
+ * - accounts: how a user can sign in. For email + password, provider_id = 'credential' and
+ *   `password` holds the Argon2id hash (never the password). OAuth providers would add rows here.
+ * - verifications: short-lived tokens for email verification and password reset.
+ */
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    token: text("token").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("sessions_token_key").on(t.token),
+    index("sessions_user_id_idx").on(t.userId),
+  ],
+);
+
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+    scope: text("scope"),
+    password: text("password"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("accounts_provider_account_key").on(t.providerId, t.accountId),
+    index("accounts_user_id_idx").on(t.userId),
+  ],
+);
+
+export const verifications = pgTable(
+  "verifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("verifications_identifier_idx").on(t.identifier)],
 );
 
 export const workspaces = pgTable(

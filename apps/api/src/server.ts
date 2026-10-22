@@ -1,21 +1,14 @@
 import { buildApp } from "./app";
+import { createAuth } from "./auth";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDatabase } from "./db/client";
-import { singleUserResolver } from "./http/actor";
 
 loadDotEnv();
 const config = loadConfig();
 const { db, pool } = createDatabase(config.DATABASE_URL);
+const auth = createAuth(db, config);
 
-const app = await buildApp({
-  config,
-  db,
-  resolveActor: singleUserResolver(db, config.SINGLE_USER_EMAIL),
-});
-app.log.warn(
-  { email: config.SINGLE_USER_EMAIL },
-  "Single-user mode: every request acts as this user (no authentication yet)",
-);
+const app = await buildApp({ config, db, auth });
 
 // Graceful shutdown: stop accepting connections, let in-flight requests finish, then close the
 // database pool. Platforms send SIGTERM before killing a container.

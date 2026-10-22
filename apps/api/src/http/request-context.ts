@@ -15,8 +15,8 @@ declare module "fastify" {
  */
 export function requireActor(app: FastifyInstance, resolveActor: ActorResolver): void {
   app.decorateRequest("actor", null);
-  app.addHook("onRequest", async (request) => {
-    request.actor = await resolveActor(request);
+  app.addHook("onRequest", async (request, reply) => {
+    request.actor = await resolveActor(request, reply);
     if (!request.actor) throw new UnauthenticatedError();
   });
 }

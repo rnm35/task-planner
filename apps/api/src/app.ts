@@ -11,11 +11,14 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
+import { trustedOrigins, type Auth, type AuthConfig } from "./auth";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
-import type { ActorResolver } from "./http/actor";
+import { sessionResolver, type ActorResolver } from "./http/actor";
+import { rejectCrossSiteRequests } from "./http/csrf";
 import { registerErrorHandling } from "./http/error-handler";
 import { requireActor } from "./http/request-context";
+import { authRoutes } from "./http/routes/auth";
 import { boardRoutes } from "./http/routes/boards";
 import { healthRoutes } from "./http/routes/health";
 import { meRoutes } from "./http/routes/me";
@@ -23,9 +26,11 @@ import { taskRoutes } from "./http/routes/tasks";
 import { createServices } from "./services";
 
 export interface AppOptions {
-  config: Pick<Config, "NODE_ENV" | "LOG_LEVEL" | "CORS_ORIGINS">;
+  config: Pick<Config, "LOG_LEVEL"> & AuthConfig;
   db: Db;
-  resolveActor: ActorResolver;
+  auth: Auth;
+  /** Defaults to the session cookie. Tests may substitute their own way of naming the caller. */
+  resolveActor?: ActorResolver;
 }
 
 const HEALTH_PATHS = new Set(["/healthz", "/readyz"]);
@@ -67,10 +72,10 @@ function loggerOptions(config: AppOptions["config"]): FastifyServerOptions["logg
 }
 
 /**
- * Builds the Fastify app without starting it. Dependencies (database, how to identify the caller)
- * are passed in, so tests build the same app against a test database with a test resolver.
+ * Builds the Fastify app without starting it. Dependencies (database, auth) are passed in, so
+ * tests build the same app against a test database.
  */
-export async function buildApp({ config, db, resolveActor }: AppOptions) {
+export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
   const app = Fastify({
     logger: loggerOptions(config),
     genReqId,
@@ -97,6 +102,8 @@ export async function buildApp({ config, db, resolveActor }: AppOptions) {
   await app.register(cors, {
     origin: config.CORS_ORIGINS.length > 0 ? config.CORS_ORIGINS : false,
     methods: ["GET", "POST", "PATCH", "DELETE"],
+    // Allow the session cookie on cross-origin requests from the listed origins.
+    credentials: true,
   });
 
   // OpenAPI document generated from the same Zod schemas the routes validate with.
@@ -117,11 +124,14 @@ export async function buildApp({ config, db, resolveActor }: AppOptions) {
   await app.register(scalar, { routePrefix: "/api/docs" });
 
   await app.register(healthRoutes, { db });
+  await app.register(authRoutes, { auth });
 
   const services = createServices(db);
   await app.register(
     async (api) => {
-      requireActor(api, resolveActor);
+      // Order matters: reject cross-site writes before doing any session lookup.
+      rejectCrossSiteRequests(api, trustedOrigins(config));
+      requireActor(api, resolveActor ?? sessionResolver(auth));
       await api.register(meRoutes, { services });
       await api.register(boardRoutes, { services });
       await api.register(taskRoutes, { services });

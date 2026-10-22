@@ -26,6 +26,7 @@ describe("regression: `npm start` pointed at a file called `run`", () => {
         ...process.env,
         NODE_ENV: "production",
         DATABASE_URL: inject("databaseUrl"),
+        AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
         HOST: "127.0.0.1",
         PORT: "0",
         LOG_LEVEL: "info",

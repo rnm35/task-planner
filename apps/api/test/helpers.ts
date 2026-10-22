@@ -2,14 +2,16 @@ import type { WorkspaceRole } from "@taskplanner/shared";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeEach, inject } from "vitest";
 import { buildApp, type App } from "../src/app";
+import { createAuth, type Auth, type AuthConfig } from "../src/auth";
 import { createDatabase, type Database } from "../src/db/client";
 import { memberships, users, workspaces } from "../src/db/schema";
 import type { ActorResolver } from "../src/http/actor";
 
 /**
- * Tests act as a user by sending `x-test-user-id`. This resolver exists only in tests; the real
- * app uses singleUserResolver (and will read a session once auth exists). Everything below the
- * resolver (routes, services, SQL) is the production code path.
+ * Most tests act as a user by sending `x-test-user-id`, so authorisation tests don't pay for an
+ * Argon2 hash per user. This resolver exists only in tests; everything below it (routes,
+ * services, SQL) is the production code path. Tests of authentication itself use real session
+ * cookies via `setupIntegration({ sessions: true })` (see auth.test.ts).
  */
 export const TEST_USER_HEADER = "x-test-user-id";
 const testResolver: ActorResolver = async (request) => {
@@ -17,29 +19,45 @@ const testResolver: ActorResolver = async (request) => {
   return typeof userId === "string" ? { userId } : null;
 };
 
+export const TEST_APP_ORIGIN = "http://app.test";
+export function testConfig(overrides: Partial<AuthConfig> = {}) {
+  return {
+    NODE_ENV: "test" as const,
+    LOG_LEVEL: "silent" as const,
+    CORS_ORIGINS: ["http://allowed.test"],
+    AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
+    APP_ORIGIN: TEST_APP_ORIGIN,
+    ...overrides,
+  };
+}
+
 export interface TestContext {
   app: App;
+  auth: Auth;
   database: Database;
 }
 
 /** One app + pool per test file; every table is emptied before each test. */
-export function setupIntegration(): TestContext {
+export function setupIntegration(options: { sessions?: boolean } = {}): TestContext {
   const context = {} as TestContext;
   let initialised: Promise<void> | undefined;
 
   beforeEach(async () => {
     initialised ??= (async () => {
       context.database = createDatabase(inject("databaseUrl"), { max: 4 });
+      const config = testConfig();
+      context.auth = createAuth(context.database.db, config);
       context.app = await buildApp({
-        config: { NODE_ENV: "test", LOG_LEVEL: "silent", CORS_ORIGINS: ["http://allowed.test"] },
+        config,
         db: context.database.db,
-        resolveActor: testResolver,
+        auth: context.auth,
+        ...(options.sessions ? {} : { resolveActor: testResolver }),
       });
       await context.app.ready();
     })();
     await initialised;
     await context.database.db.execute(
-      sql`truncate table tasks, boards, memberships, workspaces, users restart identity cascade`,
+      sql`truncate table tasks, boards, memberships, workspaces, sessions, accounts, verifications, users restart identity cascade`,
     );
   });
 

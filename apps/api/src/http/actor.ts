@@ -1,7 +1,6 @@
-import type { FastifyRequest } from "fastify";
-import { eq, sql } from "drizzle-orm";
-import type { Db } from "../db/client";
-import { users } from "../db/schema";
+import { fromNodeHeaders } from "better-auth/node";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import type { Auth } from "../auth";
 
 /** The authenticated caller. Services receive this and scope every query by it. */
 export interface Actor {
@@ -9,23 +8,23 @@ export interface Actor {
 }
 
 /** Works out who is calling, or returns null for an unauthenticated request (→ 401). */
-export type ActorResolver = (request: FastifyRequest) => Promise<Actor | null>;
+export type ActorResolver = (request: FastifyRequest, reply: FastifyReply) => Promise<Actor | null>;
 
 /**
- * Stand-in for authentication: every request acts as one seeded user.
+ * Identifies the caller from the session cookie: Better Auth checks the cookie's signature, then
+ * looks the token up in `sessions` (unexpired, not revoked) and returns its user.
  *
- * The rest of the stack is already multi-tenant: routes require an actor, and services check the
- * actor's workspace membership on every call. Adding authentication means swapping this resolver for one that reads a
- * session cookie; nothing below the HTTP layer changes. Tests inject their own resolver to act as
- * different users (see test/helpers.ts).
+ * When a session is due for its sliding-expiry refresh, Better Auth also returns a fresh
+ * Set-Cookie; we pass it through so the cookie's lifetime keeps up with the database row.
  */
-export function singleUserResolver(db: Db, email: string): ActorResolver {
-  return async () => {
-    const [user] = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(sql`lower(${users.email})`, email.toLowerCase()))
-      .limit(1);
-    return user ? { userId: user.id } : null;
+export function sessionResolver(auth: Auth): ActorResolver {
+  return async (request, reply) => {
+    const { headers, response } = await auth.api.getSession({
+      headers: fromNodeHeaders(request.headers),
+      returnHeaders: true,
+    });
+    const cookies = headers.getSetCookie();
+    if (cookies.length > 0) reply.header("set-cookie", cookies);
+    return response ? { userId: response.user.id } : null;
   };
 }

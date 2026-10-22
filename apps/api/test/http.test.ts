@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
+import { createAuth } from "../src/auth";
 import { createDatabase } from "../src/db/client";
-import { ownerWithBoard, setupIntegration } from "./helpers";
+import { ownerWithBoard, setupIntegration, testConfig } from "./helpers";
 
 const ctx = setupIntegration();
 
@@ -15,9 +16,11 @@ describe("health probes", () => {
     const unreachable = createDatabase("postgres://nobody:nothing@127.0.0.1:1/none", {
       connectionTimeoutMillis: 1_000,
     });
+    const config = testConfig({ CORS_ORIGINS: [] });
     const app = await buildApp({
-      config: { NODE_ENV: "test", LOG_LEVEL: "silent", CORS_ORIGINS: [] },
+      config,
       db: unreachable.db,
+      auth: createAuth(unreachable.db, config),
       resolveActor: async () => null,
     });
     try {

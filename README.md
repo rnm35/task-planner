@@ -6,15 +6,16 @@ priorities with per-column priority sorting, due dates, and a **month calendar**
 This started as BSc coursework (React + Express + MySQL) and is being rebuilt step by step into a
 production-grade, multi-user app. The original version is the first commit in this repository.
 
-> **Status: the foundation rebuild is complete.** The data model and API are
-> multi-tenant (workspaces, memberships, roles, and authorisation on every request), but there is
-> **no login yet**: every request acts as one seeded demo user. Accounts, sessions and MFA are
-> next. Nothing is deployed yet.
+> **Status:** the foundation rebuild is complete and **email + password accounts** have landed.
+> The data model and API are multi-tenant (workspaces, memberships, roles, and authorisation on
+> every request). MFA, email verification, invites and rate limiting are next. Nothing is deployed yet.
 
 ---
 
 ## Features (implemented and tested)
 
+- **Accounts**: sign up with name, email and password (you get your own workspace), sign in,
+  sign out, and **sign out of all devices**.
 - **Boards**: create, rename, delete (deleting a board deletes its tasks), clear all tasks.
 - **Tasks**: create, edit, delete. Each has a title, description, status, priority
   (`low`/`medium`/`high`) and an optional due date. Edits send only the fields that changed.
@@ -31,6 +32,7 @@ production-grade, multi-user app. The original version is the first commit in th
 | -------- | --------------------------------------------------------------------------------------------------- |
 | Shared   | TypeScript (strict), Zod 4: one set of schemas for validation, API types and OpenAPI                |
 | API      | Node 22, Fastify 5, fastify-type-provider-zod, Drizzle ORM + node-postgres, pino, Scalar API docs   |
+| Auth     | Better Auth (sessions, sign-in flows), Argon2id via @node-rs/argon2                                 |
 | Database | PostgreSQL 18, versioned SQL migrations (drizzle-kit)                                               |
 | Web      | React 19, Vite 8, React Router 7, TanStack Query 5, React Hook Form, shadcn/ui (Radix + Tailwind 3) |
 | Tooling  | pnpm workspaces, Vitest, ESLint 10 (type-aware) + Prettier, Docker / docker compose                 |
@@ -40,7 +42,8 @@ production-grade, multi-user app. The original version is the first commit in th
 ```
 packages/shared   Zod schemas (request/response/error), constants, date helpers. Used by both apps.
 apps/api          Fastify API
-  src/http/         routes: schema + status code only; error handler; request context
+  src/auth/         Better Auth configuration, Argon2id password hashing
+  src/http/         routes: schema + status code only; error handler; CSRF check; session lookup
   src/services/     use cases: authorisation and business rules (pure rules unit-tested)
   src/repositories/ SQL only (Drizzle); accept a db or a transaction
   src/db/           schema.ts, generated SQL migrations, migrate + seed scripts
@@ -57,6 +60,14 @@ tiers.
 
 ### Design decisions worth knowing
 
+- **Authentication.** Better Auth handles the sign-in flows; passwords are hashed with
+  **Argon2id** (OWASP parameters: 19 MiB, 2 passes). A session is a random token stored in the
+  `sessions` table and sent as a signed cookie that is **HttpOnly**, **SameSite=Lax** and, in
+  production, **Secure**. Every request looks the session up in the database (no cached session
+  in the cookie), so signing out, or signing out of all devices, takes effect immediately.
+- **CSRF.** Three layers: SameSite=Lax cookies; every cookie-carrying POST/PATCH/DELETE must
+  have an `Origin` (or `Referer`) from the app's own origin; and bodies must be JSON, which
+  HTML forms can't send and cross-site scripts can't send without a CORS preflight we refuse.
 - **Tenancy and authorisation.** `users ──< memberships >── workspaces ──< boards ──< tasks`.
   Every service method loads the target _together with the caller's role_ and calls
   `authorize()`. A non-member gets **404** (so IDs from other tenants aren't confirmed to exist).
@@ -76,6 +87,10 @@ tiers.
   ID and returned as a generic 500.
 
 ## API overview
+
+Authentication endpoints are served by Better Auth under `/api/auth` (`POST /sign-up/email`,
+`/sign-in/email`, `/sign-out`, `/revoke-sessions`; `GET /get-session`). Every `/api/v1` endpoint
+requires a session cookie (401 otherwise).
 
 Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI JSON at
 `/api/docs/openapi.json`).
@@ -107,6 +122,9 @@ pnpm install
 cp .env.example .env
 ```
 
+In `.env`, set `AUTH_SECRET` (at least 32 characters, e.g. the output of
+`openssl rand -base64 32`) and `DEMO_USER_PASSWORD` (12+ characters) for the seeded demo login.
+
 Start PostgreSQL, either with Docker:
 
 ```bash
@@ -127,9 +145,10 @@ pnpm db:seed
 pnpm dev
 ```
 
-Open http://localhost:5173. The Vite dev server proxies `/api` to the API on port 3000.
-`pnpm db:seed` loads the original sample data (2 boards, 20 tasks, due May–June 2024) and can be
-re-run to reset it.
+Open http://localhost:5173 and create an account, or sign in as `demo@taskplanner.local` with
+your `DEMO_USER_PASSWORD`. The Vite dev server proxies `/api` to the API on port 3000, so the
+session cookie is same-origin. `pnpm db:seed` gives the demo user the original sample data
+(2 boards, 20 tasks, due May–June 2024) and can be re-run to reset it.
 
 The full stack also has Dockerfiles and a compose file (`docker compose up --build`: web on :8080,
 API on :3000, migrations run first). These have **not yet been run end to end**.
@@ -153,20 +172,22 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | ----------------- | ---------------------------------------------------------- |
 | `packages/shared` | 37 unit (schemas, date helpers in 5 timezones)             |
 | `apps/web`        | 17 unit (API client, sorting without mutation, form ↔ API) |
-| `apps/api`        | 23 unit + 108 integration against a real PostgreSQL        |
+| `apps/api`        | 39 unit + 130 integration against a real PostgreSQL        |
 
-185 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (22 Oct 2026). The full run took about 24 s, almost all of it in the API
+223 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (22 Oct 2026). The full run took about 41 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
 validation errors, the authorisation matrix, ordering under concurrency and collation, and one
-regression test per bug found in the original version. They start a throwaway embedded
+regression test per bug found in the original version. Authentication tests use real session
+cookies: cookie attributes, password hashing, sign-out and revoke-all, forged and expired
+sessions, and CSRF rejection. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
 ## Limitations and roadmap
 
-- No authentication yet: single demo user (planned: accounts, sessions, TOTP MFA, invites, roles UI).
+- No MFA, email verification, password reset, invites or rate limiting yet (planned next).
 - No drag-and-drop, real-time sync or conflict detection yet.
 - No CI, deployment, E2E tests or performance numbers yet.
 - The web bundle is about 720 kB minified (223 kB gzip) with no code-splitting yet.

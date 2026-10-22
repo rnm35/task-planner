@@ -1,10 +1,17 @@
 import { pathToFileURL } from "node:url";
-import type { TaskPriority, TaskStatus } from "@taskplanner/shared";
+import {
+  emailSchema,
+  passwordSchema,
+  type TaskPriority,
+  type TaskStatus,
+} from "@taskplanner/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { generateNKeysBetween } from "fractional-indexing";
-import { loadConfig, loadDotEnv } from "../config";
+import { z } from "zod";
+import { hashPassword } from "../auth/password";
+import { loadDotEnv } from "../config";
 import { createDatabase, type Db } from "./client";
-import { boards, memberships, tasks, users, workspaces } from "./schema";
+import { accounts, boards, memberships, tasks, users, workspaces } from "./schema";
 
 /**
  * The sample data from the original taskplannerdb.sql (2 boards, 20 tasks), owned by a demo user
@@ -180,10 +187,19 @@ const SEED_BOARDS: Array<{ name: string; createdAt: Date; tasks: SeedTask[] }> =
 
 export const DEMO_WORKSPACE_NAME = "Demo workspace";
 
+/**
+ * Creates (or resets) the demo user with an email + password login, and replaces their demo
+ * workspace. The password is stored exactly as a real sign-up would store it: an Argon2id hash in
+ * a 'credential' account row.
+ */
 export async function seed(
   db: Db,
-  email: string,
+  demo: { email: string; password: string },
 ): Promise<{ userId: string; workspaceId: string }> {
+  // Better Auth looks emails up in lower case, so store them that way.
+  const email = demo.email.toLowerCase();
+  // Hash outside the transaction: it is deliberately slow and needs no locks.
+  const passwordHash = await hashPassword(demo.password);
   return db.transaction(async (tx) => {
     // Reuse the user if it exists, so its id stays stable across re-seeds.
     const [existing] = await tx
@@ -197,6 +213,18 @@ export async function seed(
           .values({ email, displayName: "Demo User" })
           .returning({ id: users.id });
     if (!user) throw new Error("failed to create demo user");
+
+    // Better Auth's convention for email + password logins: provider 'credential', account id =
+    // user id. Replacing the row resets the password on every seed.
+    await tx
+      .delete(accounts)
+      .where(and(eq(accounts.userId, user.id), eq(accounts.providerId, "credential")));
+    await tx.insert(accounts).values({
+      userId: user.id,
+      accountId: user.id,
+      providerId: "credential",
+      password: passwordHash,
+    });
 
     // Replace the demo workspace (boards and tasks cascade).
     const owned = tx
@@ -257,11 +285,18 @@ export async function seed(
 // Run as a script: `pnpm db:seed` or `node dist/seed.js`.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   loadDotEnv();
-  const config = loadConfig();
-  const { db, pool } = createDatabase(config.DATABASE_URL);
+  // The seed needs only these, not the API's full config (e.g. no AUTH_SECRET).
+  const env = z
+    .object({
+      DATABASE_URL: z.url(),
+      DEMO_USER_EMAIL: emailSchema.default("demo@taskplanner.local"),
+      DEMO_USER_PASSWORD: passwordSchema,
+    })
+    .parse(process.env);
+  const { db, pool } = createDatabase(env.DATABASE_URL);
   try {
-    const result = await seed(db, config.SINGLE_USER_EMAIL);
-    console.info(`Seeded demo workspace ${result.workspaceId} for ${config.SINGLE_USER_EMAIL}`);
+    const result = await seed(db, { email: env.DEMO_USER_EMAIL, password: env.DEMO_USER_PASSWORD });
+    console.info(`Seeded demo workspace ${result.workspaceId} for ${env.DEMO_USER_EMAIL}`);
   } finally {
     await pool.end();
   }
