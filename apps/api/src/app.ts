@@ -23,6 +23,7 @@ import { boardRoutes } from "./http/routes/boards";
 import { healthRoutes } from "./http/routes/health";
 import { meRoutes } from "./http/routes/me";
 import { taskRoutes } from "./http/routes/tasks";
+import { workspaceRoutes } from "./http/routes/workspaces";
 import { createServices } from "./services";
 
 export interface AppOptions {
@@ -116,7 +117,15 @@ export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
           "Kanban task planner. All errors are `{ error: { code, message, details? } }`. " +
           "Due dates are `YYYY-MM-DD`; timestamps are ISO-8601 UTC.",
       },
-      tags: [{ name: "Me" }, { name: "Boards" }, { name: "Tasks" }, { name: "Health" }],
+      tags: [
+        { name: "Me" },
+        { name: "Workspaces" },
+        { name: "Members" },
+        { name: "Invites" },
+        { name: "Boards" },
+        { name: "Tasks" },
+        { name: "Health" },
+      ],
     },
     transform: documentNoContent,
     transformObject: jsonSchemaTransformObject,
@@ -126,13 +135,14 @@ export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
   await app.register(healthRoutes, { db });
   await app.register(authRoutes, { auth });
 
-  const services = createServices(db);
+  const services = createServices(db, { appOrigin: config.APP_ORIGIN });
   await app.register(
     async (api) => {
       // Order matters: reject cross-site writes before doing any session lookup.
       rejectCrossSiteRequests(api, trustedOrigins(config));
       requireActor(api, resolveActor ?? sessionResolver(auth));
       await api.register(meRoutes, { services });
+      await api.register(workspaceRoutes, { services });
       await api.register(boardRoutes, { services });
       await api.register(taskRoutes, { services });
     },

@@ -34,3 +34,9 @@ export class UnauthenticatedError extends AppError {
     super(401, "UNAUTHENTICATED", message);
   }
 }
+
+export class ConflictError extends AppError {
+  constructor(message: string) {
+    super(409, "CONFLICT", message);
+  }
+}

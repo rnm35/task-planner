@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import BoardNav from "./board-nav";
 import AccountMenu from "./account-menu";
 import ModeToggle from "./mode-toggle";
+import WorkspaceSwitcher from "./workspace-switcher";
 
 /** Page header: mobile navigation sheet, page title, theme toggle and page-specific actions. */
 export default function AppHeader({
@@ -36,6 +37,9 @@ export default function AppHeader({
               <CalendarCheck2 className="h-6 w-6" />
               <span>Task Planner</span>
             </Link>
+            <div className="mb-2 text-base">
+              <WorkspaceSwitcher onNavigate={() => setNavOpen(false)} />
+            </div>
             <BoardNav onNavigate={() => setNavOpen(false)} />
           </nav>
         </SheetContent>

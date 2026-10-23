@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { useBoards, useCurrentWorkspace } from "@/lib/queries";
 import BoardNav from "./board-nav";
 import NewBoardDialog from "./new-board-dialog";
+import WorkspaceSwitcher from "./workspace-switcher";
 
 export default function Sidebar() {
   const { workspace } = useCurrentWorkspace();
@@ -19,6 +20,9 @@ export default function Sidebar() {
         </div>
         <div className="flex-1">
           <nav className="grid items-start px-2 text-sm font-medium lg:px-4">
+            <div className="mt-3">
+              <WorkspaceSwitcher />
+            </div>
             <Badge variant="secondary" className="my-3 px-4 py-2">
               <div className="mr-2 h-4 w-4 rounded-full bg-yellow-500"></div>
               Total Boards ({boards.data?.length ?? 0})

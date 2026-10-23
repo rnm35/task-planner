@@ -27,7 +27,7 @@ const PRIORITY_BADGE: Record<Task["priority"], string> = {
 };
 
 /** A task in a column or the calendar list. Click to edit; the edit sends only changed fields. */
-export default function TaskCard({ task }: { task: Task }) {
+export default function TaskCard({ task, readOnly = false }: { task: Task; readOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const { update, remove } = useTaskMutations();
 
@@ -72,6 +72,7 @@ export default function TaskCard({ task }: { task: Task }) {
             pending={update.isPending}
             error={update.error}
             onSubmit={save}
+            readOnly={readOnly}
             secondaryAction={
               <DeleteTaskButton task={task} onDeleted={() => setOpen(false)} remove={remove} />
             }

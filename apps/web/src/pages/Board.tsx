@@ -1,6 +1,6 @@
-import { TASK_STATUSES, type TaskStatus } from "@taskplanner/shared";
+import { roleCan, TASK_STATUSES, type TaskStatus } from "@taskplanner/shared";
 import { Filter } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import AddTaskDialog from "@/components/custom/add-task-dialog";
 import AppHeader from "@/components/custom/app-header";
@@ -18,7 +18,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ApiError, errorMessage } from "@/lib/api";
-import { useBoard, useBoardTasks } from "@/lib/queries";
+import { useBoard, useBoardTasks, useWorkspaceRole } from "@/lib/queries";
+import { selectWorkspace } from "@/lib/workspace-selection";
 import { groupByStatus, sortByPriority, STATUS_LABELS, type PrioritySort } from "@/lib/tasks";
 
 const COLUMN_COLOURS: Record<TaskStatus, { dot: string; button: string }> = {
@@ -36,6 +37,14 @@ const DEFAULT_SORTS: Record<TaskStatus, PrioritySort> = {
 export default function BoardPage() {
   const { boardId = "" } = useParams();
   const board = useBoard(boardId);
+  const role = useWorkspaceRole(board.data?.workspaceId);
+  const canWrite = role ? roleCan(role, "write") : false;
+
+  // Opening a board (e.g. from a link) switches the sidebar to the workspace it belongs to.
+  const workspaceId = board.data?.workspaceId;
+  useEffect(() => {
+    if (workspaceId) selectWorkspace(workspaceId);
+  }, [workspaceId]);
   const tasks = useBoardTasks(boardId);
   const [sorts, setSorts] = useState(DEFAULT_SORTS);
 
@@ -59,8 +68,8 @@ export default function BoardPage() {
   return (
     <div className="flex flex-col">
       <AppHeader title={board.data?.name}>
-        <AddTaskDialog boardId={boardId} disabled={!board.data} />
-        {board.data && <BoardActions board={board.data} />}
+        {canWrite && <AddTaskDialog boardId={boardId} />}
+        {canWrite && board.data && <BoardActions board={board.data} />}
       </AppHeader>
 
       <main className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6">
@@ -108,7 +117,7 @@ export default function BoardPage() {
             {TASK_STATUSES.map((status) => (
               <div key={status} className="flex-1 space-y-3">
                 {sortByPriority(columns[status], sorts[status]).map((task) => (
-                  <TaskCard key={task.id} task={task} />
+                  <TaskCard key={task.id} task={task} readOnly={!canWrite} />
                 ))}
               </div>
             ))}
@@ -117,11 +126,13 @@ export default function BoardPage() {
 
         {tasks.isSuccess && total === 0 && (
           <div className="my-16 flex flex-col items-center gap-1 space-y-3 text-center">
-            <h3 className="text-2xl font-bold tracking-tight">You have no tasks</h3>
+            <h3 className="text-2xl font-bold tracking-tight">No tasks yet</h3>
             <p className="text-sm text-muted-foreground">
-              Add tasks to this board with the button below.
+              {canWrite
+                ? "Add tasks to this board with the button below."
+                : "You have view-only access to this workspace."}
             </p>
-            <AddTaskDialog boardId={boardId} disabled={!board.data} />
+            {canWrite && <AddTaskDialog boardId={boardId} />}
           </div>
         )}
       </main>

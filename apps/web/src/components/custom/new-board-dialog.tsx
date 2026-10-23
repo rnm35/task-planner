@@ -17,7 +17,7 @@ import BoardNameField, { useBoardNameField } from "./board-name-field";
 export default function NewBoardDialog() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { workspace } = useCurrentWorkspace();
+  const { workspace, can } = useCurrentWorkspace();
   const { create } = useBoardMutations(workspace?.id);
   const field = useBoardNameField("");
 
@@ -43,7 +43,7 @@ export default function NewBoardDialog() {
     >
       <DialogTrigger asChild>
         <button
-          disabled={!workspace || workspace.role === "viewer"}
+          disabled={!can("write")}
           className="mt-3 flex items-center gap-3 rounded-lg bg-primary px-3 py-2 capitalize text-white transition-all disabled:opacity-50"
         >
           <Plus className="h-4 w-4" />

@@ -28,7 +28,7 @@ const MONTH_NAMES = [
 export default function HomePage() {
   const today = new Date();
   const [month, setMonth] = useState({ year: today.getFullYear(), month: today.getMonth() + 1 });
-  const { workspace } = useCurrentWorkspace();
+  const { workspace, can } = useCurrentWorkspace();
   const range = monthRange(month.year, month.month);
   const due = useDueTasks(workspace?.id, { dueFrom: range.from, dueTo: range.to });
 
@@ -82,7 +82,7 @@ export default function HomePage() {
               ) : (
                 <div className="grid w-full gap-5 rounded-lg border border-dashed p-3 shadow-sm md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                   {tab.tasks.map((task) => (
-                    <TaskCard key={task.id} task={task} />
+                    <TaskCard key={task.id} task={task} readOnly={!can("write")} />
                   ))}
                 </div>
               )}

@@ -1,7 +1,10 @@
 import { Navigate, Outlet } from "react-router";
+import NewWorkspaceDialog from "@/components/custom/new-workspace-dialog";
 import Sidebar from "@/components/custom/sidebar";
+import { Button } from "@/components/ui/button";
 import { ApiError, errorMessage } from "@/lib/api";
 import { useCurrentWorkspace } from "@/lib/queries";
+import { hasPendingInvite } from "@/lib/workspace-selection";
 
 /**
  * Shell for every signed-in page. Whether the user is signed in is decided by the server: /me
@@ -15,13 +18,29 @@ export default function DashboardLayout() {
     return <Navigate to="/sign-in" replace />;
   }
 
-  if (isError || (isSuccess && !workspace)) {
+  // Signed in with an invite link still waiting (opened while signed out): go back to it.
+  if (isSuccess && hasPendingInvite()) {
+    return <Navigate to="/invite" replace />;
+  }
+
+  if (isError) {
     return (
       <div className="mx-auto max-w-lg p-10 text-center">
         <h1 className="mb-2 text-xl font-semibold">Task Planner can&apos;t load your workspace</h1>
+        <p className="text-muted-foreground">{errorMessage(error)}</p>
+      </div>
+    );
+  }
+
+  // Possible after leaving or deleting your last workspace.
+  if (isSuccess && !workspace) {
+    return (
+      <div className="mx-auto flex max-w-lg flex-col items-center gap-4 p-10 text-center">
+        <h1 className="text-xl font-semibold">You&apos;re not in any workspace</h1>
         <p className="text-muted-foreground">
-          {error ? errorMessage(error) : "Your account isn't a member of any workspace."}
+          Create one to start adding boards, or open an invite link someone sent you.
         </p>
+        <NewWorkspaceDialog trigger={<Button className="text-white">Create a workspace</Button>} />
       </div>
     );
   }

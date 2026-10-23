@@ -9,9 +9,9 @@ export interface Services {
   tasks: TaskService;
 }
 
-export function createServices(db: Db): Services {
+export function createServices(db: Db, options: { appOrigin: string }): Services {
   return {
-    workspaces: new WorkspaceService(db),
+    workspaces: new WorkspaceService(db, options.appOrigin),
     boards: new BoardService(db),
     tasks: new TaskService(db),
   };

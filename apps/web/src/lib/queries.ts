@@ -1,6 +1,14 @@
-import type { DueDateRangeQuery } from "@taskplanner/shared";
+import {
+  roleCan,
+  type DueDateRangeQuery,
+  type InviteRole,
+  type WorkspaceAction,
+  type WorkspaceRole,
+} from "@taskplanner/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import { api } from "./api";
+import { getSelectedWorkspaceId, subscribeToWorkspaceSelection } from "./workspace-selection";
 
 /*
  * Query keys are hierarchical so invalidation can be coarse where that's simplest: any task
@@ -10,6 +18,8 @@ import { api } from "./api";
 export const queryKeys = {
   me: ["me"] as const,
   boards: (workspaceId: string) => ["boards", workspaceId] as const,
+  members: (workspaceId: string) => ["members", workspaceId] as const,
+  invites: (workspaceId: string) => ["invites", workspaceId] as const,
   board: (boardId: string) => ["board", boardId] as const,
   allTasks: ["tasks"] as const,
   boardTasks: (boardId: string) => ["tasks", "board", boardId] as const,
@@ -22,16 +32,79 @@ export function useMe() {
 }
 
 /**
- * The workspace the UI is working in. For now each user has exactly one (the seeded demo
- * workspace); a workspace switcher comes with multi-user support.
+ * The workspace the UI is working in: the one picked in the switcher if the user still belongs
+ * to it, otherwise their first. `can(action)` mirrors the server's role rules for showing or
+ * hiding controls; the server still enforces them on every request.
  */
 export function useCurrentWorkspace() {
   const me = useMe();
+  const selectedId = useSyncExternalStore(subscribeToWorkspaceSelection, getSelectedWorkspaceId);
+  const workspaces = me.data?.workspaces ?? [];
+  const workspace = workspaces.find((w) => w.id === selectedId) ?? workspaces[0];
   return {
-    workspace: me.data?.workspaces[0],
+    workspace,
+    workspaces,
+    can: (action: WorkspaceAction) => (workspace ? roleCan(workspace.role, action) : false),
     isSuccess: me.isSuccess,
     isError: me.isError,
     error: me.error,
+  };
+}
+
+/** The caller's role in a given workspace (e.g. the one a board belongs to), if a member. */
+export function useWorkspaceRole(workspaceId: string | undefined): WorkspaceRole | undefined {
+  const me = useMe();
+  return me.data?.workspaces.find((w) => w.id === workspaceId)?.role;
+}
+
+export function useMembers(workspaceId: string) {
+  return useQuery({
+    queryKey: queryKeys.members(workspaceId),
+    queryFn: () => api.listMembers(workspaceId),
+    select: (data) => data.items,
+  });
+}
+
+export function useInvites(workspaceId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.invites(workspaceId),
+    queryFn: () => api.listInvites(workspaceId),
+    enabled,
+    select: (data) => data.items,
+  });
+}
+
+/** Workspace, membership and invite changes; each refreshes what it can have changed. */
+export function useWorkspaceMutations(workspaceId: string) {
+  const queryClient = useQueryClient();
+  const refresh = (...keys: Array<readonly unknown[]>) =>
+    Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+  return {
+    rename: useMutation({
+      mutationFn: (name: string) => api.renameWorkspace(workspaceId, name),
+      onSuccess: () => refresh(queryKeys.me),
+    }),
+    remove: useMutation({
+      mutationFn: () => api.deleteWorkspace(workspaceId),
+      onSuccess: () => refresh(queryKeys.me),
+    }),
+    changeRole: useMutation({
+      mutationFn: (vars: { userId: string; role: WorkspaceRole }) =>
+        api.changeRole(workspaceId, vars.userId, vars.role),
+      onSuccess: () => refresh(queryKeys.members(workspaceId), queryKeys.me),
+    }),
+    removeMember: useMutation({
+      mutationFn: (userId: string) => api.removeMember(workspaceId, userId),
+      onSuccess: () => refresh(queryKeys.members(workspaceId), queryKeys.me),
+    }),
+    createInvite: useMutation({
+      mutationFn: (role: InviteRole) => api.createInvite(workspaceId, { role }),
+      onSuccess: () => refresh(queryKeys.invites(workspaceId)),
+    }),
+    revokeInvite: useMutation({
+      mutationFn: (inviteId: string) => api.revokeInvite(workspaceId, inviteId),
+      onSuccess: () => refresh(queryKeys.invites(workspaceId)),
+    }),
   };
 }
 

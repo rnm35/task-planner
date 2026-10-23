@@ -1,5 +1,6 @@
-import { and, asc, eq } from "drizzle-orm";
-import type { Db, DbOrTx } from "../db/client";
+import type { WorkspaceRole } from "@taskplanner/shared";
+import { and, asc, count, eq, sql } from "drizzle-orm";
+import type { Db, DbOrTx, Tx } from "../db/client";
 import { memberships, users, workspaces } from "../db/schema";
 
 /*
@@ -38,13 +39,102 @@ export async function findMembership(db: DbOrTx, workspaceId: string, userId: st
   return membership ?? null;
 }
 
-/** A new workspace owned by `userId`. Workspace and membership are created atomically. */
-export async function createPersonalWorkspace(db: Db, userId: string, ownerName: string) {
+/** The workspace every new account starts with. */
+export function createPersonalWorkspace(db: Db, userId: string, ownerName: string) {
+  return createWorkspaceWithOwner(db, userId, `${ownerName.trim().slice(0, 85)}'s workspace`);
+}
+
+/** A new workspace with `userId` as its owner. Workspace and membership are created atomically. */
+export async function createWorkspaceWithOwner(db: Db, userId: string, name: string) {
   return db.transaction(async (tx) => {
-    const name = `${ownerName.trim().slice(0, 85)}'s workspace`;
     const [workspace] = await tx.insert(workspaces).values({ name }).returning();
     if (!workspace) throw new Error("insert into workspaces returned no row");
     await tx.insert(memberships).values({ workspaceId: workspace.id, userId, role: "owner" });
     return workspace;
   });
+}
+
+export async function renameWorkspace(db: DbOrTx, workspaceId: string, name: string) {
+  const [workspace] = await db
+    .update(workspaces)
+    .set({ name, updatedAt: sql`now()` })
+    .where(eq(workspaces.id, workspaceId))
+    .returning();
+  return workspace ?? null;
+}
+
+/** Deletes the workspace; boards, tasks, memberships and invites go with it (ON DELETE CASCADE). */
+export async function deleteWorkspace(db: DbOrTx, workspaceId: string): Promise<void> {
+  await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
+}
+
+/**
+ * Locks the workspace row until the transaction ends. Membership changes take this lock first,
+ * so "count the owners, then change a role" can't interleave with another such change.
+ */
+export async function lockWorkspace(tx: Tx, workspaceId: string): Promise<void> {
+  await tx.execute(
+    sql`select 1 from ${workspaces} where ${workspaces.id} = ${workspaceId} for update`,
+  );
+}
+
+const memberColumns = {
+  userId: memberships.userId,
+  displayName: users.displayName,
+  email: users.email,
+  role: memberships.role,
+  joinedAt: memberships.createdAt,
+};
+
+export function listMembers(db: DbOrTx, workspaceId: string) {
+  return db
+    .select(memberColumns)
+    .from(memberships)
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(eq(memberships.workspaceId, workspaceId))
+    .orderBy(asc(memberships.createdAt), asc(users.displayName));
+}
+
+export async function findMember(db: DbOrTx, workspaceId: string, userId: string) {
+  const [member] = await db
+    .select(memberColumns)
+    .from(memberships)
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, userId)));
+  return member ?? null;
+}
+
+export async function countOwners(db: DbOrTx, workspaceId: string): Promise<number> {
+  const [row] = await db
+    .select({ count: count() })
+    .from(memberships)
+    .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.role, "owner")));
+  return row?.count ?? 0;
+}
+
+export async function setMemberRole(
+  db: DbOrTx,
+  workspaceId: string,
+  userId: string,
+  role: WorkspaceRole,
+): Promise<void> {
+  await db
+    .update(memberships)
+    .set({ role })
+    .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, userId)));
+}
+
+export async function deleteMember(db: DbOrTx, workspaceId: string, userId: string): Promise<void> {
+  await db
+    .delete(memberships)
+    .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, userId)));
+}
+
+export async function insertMember(
+  db: DbOrTx,
+  workspaceId: string,
+  userId: string,
+  role: WorkspaceRole,
+): Promise<void> {
+  await db.insert(memberships).values({ workspaceId, userId, role });
 }

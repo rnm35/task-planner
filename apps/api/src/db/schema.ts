@@ -1,4 +1,4 @@
-import { TASK_PRIORITIES, TASK_STATUSES, WORKSPACE_ROLES } from "@taskplanner/shared";
+import { INVITE_ROLES, TASK_PRIORITIES, TASK_STATUSES, WORKSPACE_ROLES } from "@taskplanner/shared";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -188,6 +188,36 @@ export const memberships = pgTable(
     primaryKey({ columns: [t.workspaceId, t.userId] }),
     index("memberships_user_id_idx").on(t.userId),
     check("memberships_role_check", sql`${t.role} in (${inList(WORKSPACE_ROLES)})`),
+  ],
+);
+
+/*
+ * Invite links. An owner creates one per person; it grants a fixed role (editor or viewer, never
+ * owner: ownership is given by promoting an existing member). The link carries a random token;
+ * only its SHA-256 hash is stored, so the table can't be used to join anything. An invite is
+ * pending until accepted, revoked or expired, and works once: accepting sets accepted_by/_at in
+ * the same statement that checks it is still pending (see repositories/invites.ts).
+ */
+export const invites = pgTable(
+  "invites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    role: text("role", { enum: INVITE_ROLES }).notNull(),
+    tokenHash: text("token_hash").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    acceptedBy: uuid("accepted_by").references(() => users.id, { onDelete: "set null" }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("invites_token_hash_key").on(t.tokenHash),
+    index("invites_workspace_id_idx").on(t.workspaceId),
+    check("invites_role_check", sql`${t.role} in (${inList(INVITE_ROLES)})`),
   ],
 );
 

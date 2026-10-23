@@ -5,11 +5,13 @@ import CheckEmailPage from "./pages/CheckEmail";
 import EmailVerifiedPage from "./pages/EmailVerified";
 import ForgotPasswordPage from "./pages/ForgotPassword";
 import HomePage from "./pages/Home";
+import InvitePage from "./pages/Invite";
 import ResetPasswordPage from "./pages/ResetPassword";
 import SecuritySettingsPage from "./pages/SecuritySettings";
 import SignInPage from "./pages/SignIn";
 import SignUpPage from "./pages/SignUp";
 import VerifyTwoFactorPage from "./pages/VerifyTwoFactor";
+import WorkspaceSettingsPage from "./pages/WorkspaceSettings";
 
 const router = createBrowserRouter([
   { path: "/sign-in", element: <SignInPage /> },
@@ -19,6 +21,8 @@ const router = createBrowserRouter([
   { path: "/email-verified", element: <EmailVerifiedPage /> },
   { path: "/forgot-password", element: <ForgotPasswordPage /> },
   { path: "/reset-password", element: <ResetPasswordPage /> },
+  // Works signed in or out (see the page).
+  { path: "/invite", element: <InvitePage /> },
   {
     path: "/",
     element: <DashboardLayout />,
@@ -26,6 +30,7 @@ const router = createBrowserRouter([
       { index: true, element: <HomePage /> },
       { path: "boards/:boardId", element: <BoardPage /> },
       { path: "settings/security", element: <SecuritySettingsPage /> },
+      { path: "settings/workspace", element: <WorkspaceSettingsPage /> },
     ],
   },
 ]);

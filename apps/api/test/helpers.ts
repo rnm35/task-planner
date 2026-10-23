@@ -50,7 +50,8 @@ export function setupIntegration(options: { sessions?: boolean } = {}): TestCont
   beforeEach(async () => {
     outbox.sent.length = 0;
     initialised ??= (async () => {
-      context.database = createDatabase(inject("databaseUrl"), { max: 4 });
+      // Enough connections for tests that hold locks while several requests wait on them.
+      context.database = createDatabase(inject("databaseUrl"), { max: 8 });
       const config = testConfig();
       context.auth = createAuth(context.database.db, config, outbox);
       context.app = await buildApp({

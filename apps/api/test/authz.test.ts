@@ -1,16 +1,18 @@
-import type { MeResponse, Task } from "@taskplanner/shared";
+import type { CreatedInvite, MeResponse, Task } from "@taskplanner/shared";
 import { describe, expect, it } from "vitest";
 import { as, createUser, createWorkspace, setupIntegration, type TestContext } from "./helpers";
 
 /*
- * Authorisation matrix: every /api/v1 endpoint × every kind of caller.
+ * Authorisation matrix: every workspace-scoped /api/v1 endpoint × every kind of caller.
  *
- *   unauthenticated        → 401 everywhere
+ *   unauthenticated         → 401 everywhere
  *   outsider (other tenant) → 404 everywhere: can't read, can't write, can't even learn the ID exists
- *   viewer                 → reads OK, writes 403
- *   editor                 → reads and writes OK
+ *   viewer                  → "read" endpoints only, otherwise 403
+ *   editor                  → "read" and "write", 403 for "manage"
+ *   owner                   → everything
  *
- * Adding an endpoint means adding a row here.
+ * Adding an endpoint means adding a row here. (Invite preview/accept aren't scoped to a
+ * workspace the caller belongs to; they are covered in workspaces.test.ts.)
  */
 
 const ctx = setupIntegration();
@@ -19,90 +21,161 @@ interface Fixture {
   workspaceId: string;
   boardId: string;
   taskId: string;
+  /** A viewer who is the subject of the member endpoints. */
+  targetUserId: string;
+  inviteId: string;
 }
+
+type Requirement = "read" | "write" | "manage";
 
 interface Endpoint {
   name: string;
   method: "GET" | "POST" | "PATCH" | "DELETE";
   url: (f: Fixture) => string;
   body?: unknown;
-  write: boolean;
+  requires: Requirement;
 }
 
 const ENDPOINTS: Endpoint[] = [
+  // Workspace
+  {
+    name: "rename workspace",
+    method: "PATCH",
+    url: (f) => `/api/v1/workspaces/${f.workspaceId}`,
+    body: { name: "Renamed" },
+    requires: "manage",
+  },
+  {
+    name: "delete workspace",
+    method: "DELETE",
+    url: (f) => `/api/v1/workspaces/${f.workspaceId}`,
+    requires: "manage",
+  },
+  // Members
+  {
+    name: "list members",
+    method: "GET",
+    url: (f) => `/api/v1/workspaces/${f.workspaceId}/members`,
+    requires: "read",
+  },
+  {
+    name: "change a member's role",
+    method: "PATCH",
+    url: (f) => `/api/v1/workspaces/${f.workspaceId}/members/${f.targetUserId}`,
+    body: { role: "editor" },
+    requires: "manage",
+  },
+  {
+    name: "remove another member",
+    method: "DELETE",
+    url: (f) => `/api/v1/workspaces/${f.workspaceId}/members/${f.targetUserId}`,
+    requires: "manage",
+  },
+  // Invites
+  {
+    name: "list invites",
+    method: "GET",
+    url: (f) => `/api/v1/workspaces/${f.workspaceId}/invites`,
+    requires: "manage",
+  },
+  {
+    name: "create invite",
+    method: "POST",
+    url: (f) => `/api/v1/workspaces/${f.workspaceId}/invites`,
+    body: { role: "viewer" },
+    requires: "manage",
+  },
+  {
+    name: "revoke invite",
+    method: "DELETE",
+    url: (f) => `/api/v1/workspaces/${f.workspaceId}/invites/${f.inviteId}`,
+    requires: "manage",
+  },
+  // Boards
   {
     name: "list boards",
     method: "GET",
     url: (f) => `/api/v1/workspaces/${f.workspaceId}/boards`,
-    write: false,
+    requires: "read",
   },
   {
     name: "create board",
     method: "POST",
     url: (f) => `/api/v1/workspaces/${f.workspaceId}/boards`,
     body: { name: "X" },
-    write: true,
+    requires: "write",
   },
   {
     name: "calendar tasks",
     method: "GET",
     url: (f) => `/api/v1/workspaces/${f.workspaceId}/tasks?dueFrom=2024-01-01&dueTo=2024-12-31`,
-    write: false,
+    requires: "read",
   },
-  { name: "get board", method: "GET", url: (f) => `/api/v1/boards/${f.boardId}`, write: false },
+  { name: "get board", method: "GET", url: (f) => `/api/v1/boards/${f.boardId}`, requires: "read" },
   {
     name: "rename board",
     method: "PATCH",
     url: (f) => `/api/v1/boards/${f.boardId}`,
     body: { name: "Y" },
-    write: true,
+    requires: "write",
   },
   {
     name: "delete board",
     method: "DELETE",
     url: (f) => `/api/v1/boards/${f.boardId}`,
-    write: true,
+    requires: "write",
   },
+  // Tasks
   {
     name: "list board tasks",
     method: "GET",
     url: (f) => `/api/v1/boards/${f.boardId}/tasks`,
-    write: false,
+    requires: "read",
   },
   {
     name: "create task",
     method: "POST",
     url: (f) => `/api/v1/boards/${f.boardId}/tasks`,
     body: { title: "New" },
-    write: true,
+    requires: "write",
   },
   {
     name: "clear board",
     method: "DELETE",
     url: (f) => `/api/v1/boards/${f.boardId}/tasks`,
-    write: true,
+    requires: "write",
   },
-  { name: "get task", method: "GET", url: (f) => `/api/v1/tasks/${f.taskId}`, write: false },
+  { name: "get task", method: "GET", url: (f) => `/api/v1/tasks/${f.taskId}`, requires: "read" },
   {
     name: "update task",
     method: "PATCH",
     url: (f) => `/api/v1/tasks/${f.taskId}`,
     body: { title: "Changed" },
-    write: true,
+    requires: "write",
   },
-  { name: "delete task", method: "DELETE", url: (f) => `/api/v1/tasks/${f.taskId}`, write: true },
+  {
+    name: "delete task",
+    method: "DELETE",
+    url: (f) => `/api/v1/tasks/${f.taskId}`,
+    requires: "write",
+  },
 ];
 
-/** Workspace A (owner, editor, viewer) with one board and task; an outsider owns workspace B. */
+/**
+ * Workspace A (owner, editor, viewer, plus a second viewer who is the target of member
+ * changes) with a board, a task and a pending invite; an outsider owns workspace B.
+ */
 async function fixture(context: TestContext) {
   const owner = await createUser(context, "owner");
   const editor = await createUser(context, "editor");
   const viewer = await createUser(context, "viewer");
+  const target = await createUser(context, "target");
   const outsider = await createUser(context, "outsider");
   const workspaceId = await createWorkspace(context, [
     [owner, "owner"],
     [editor, "editor"],
     [viewer, "viewer"],
+    [target, "viewer"],
   ]);
   await createWorkspace(context, [[outsider, "owner"]], "Outsider's workspace");
   const api = as(context, owner);
@@ -112,9 +185,18 @@ async function fixture(context: TestContext) {
   const task = (
     await api.post(`/api/v1/boards/${board.id}/tasks`, { title: "Task", dueDate: "2024-05-15" })
   ).json<Task>();
+  const invite = (
+    await api.post(`/api/v1/workspaces/${workspaceId}/invites`, { role: "editor" })
+  ).json<CreatedInvite>();
   return {
     users: { owner, editor, viewer, outsider },
-    ids: { workspaceId, boardId: board.id, taskId: task.id },
+    ids: {
+      workspaceId,
+      boardId: board.id,
+      taskId: task.id,
+      targetUserId: target,
+      inviteId: invite.id,
+    },
   };
 }
 
@@ -128,7 +210,13 @@ function send(userId: string | null, endpoint: Endpoint, ids: Fixture) {
   });
 }
 
-describe.each(ENDPOINTS)("$method $name", (endpoint) => {
+const ALLOWED = {
+  read: ["viewer", "editor", "owner"],
+  write: ["editor", "owner"],
+  manage: ["owner"],
+};
+
+describe.each(ENDPOINTS)("$method $name (requires $requires)", (endpoint) => {
   it("rejects unauthenticated requests with 401", async () => {
     const { ids } = await fixture(ctx);
     const res = await send(null, endpoint, ids);
@@ -143,21 +231,15 @@ describe.each(ENDPOINTS)("$method $name", (endpoint) => {
     expect(res.json().error.code).toBe("NOT_FOUND");
   });
 
-  it(endpoint.write ? "forbids viewers (403)" : "allows viewers", async () => {
+  it.each(["viewer", "editor", "owner"] as const)("as %s", async (role) => {
     const { users, ids } = await fixture(ctx);
-    const res = await send(users.viewer, endpoint, ids);
-    if (endpoint.write) {
+    const res = await send(users[role], endpoint, ids);
+    if (ALLOWED[endpoint.requires].includes(role)) {
+      expect([200, 201, 204]).toContain(res.statusCode);
+    } else {
       expect(res.statusCode).toBe(403);
       expect(res.json().error.code).toBe("FORBIDDEN");
-    } else {
-      expect(res.statusCode).toBe(200);
     }
-  });
-
-  it("allows editors", async () => {
-    const { users, ids } = await fixture(ctx);
-    const res = await send(users.editor, endpoint, ids);
-    expect([200, 201, 204]).toContain(res.statusCode);
   });
 });
 
@@ -169,12 +251,22 @@ describe("cross-tenant writes leave data untouched", () => {
     await outsider.delete(`/api/v1/tasks/${ids.taskId}`);
     await outsider.patch(`/api/v1/boards/${ids.boardId}`, { name: "Hacked" });
     await outsider.delete(`/api/v1/boards/${ids.boardId}/tasks`);
+    await outsider.patch(`/api/v1/workspaces/${ids.workspaceId}`, { name: "Hacked" });
+    await outsider.patch(`/api/v1/workspaces/${ids.workspaceId}/members/${users.outsider}`, {
+      role: "owner",
+    });
 
     const owner = as(ctx, users.owner);
     expect((await owner.get(`/api/v1/tasks/${ids.taskId}`)).json<Task>().title).toBe("Task");
     expect((await owner.get(`/api/v1/boards/${ids.boardId}`)).json<{ name: string }>().name).toBe(
       "Board",
     );
+    const me = (await owner.get("/api/v1/me")).json<MeResponse>();
+    expect(me.workspaces[0]?.name).toBe("Workspace");
+    const members = (await owner.get(`/api/v1/workspaces/${ids.workspaceId}/members`)).json<{
+      items: Array<{ userId: string }>;
+    }>().items;
+    expect(members.map((m) => m.userId)).not.toContain(users.outsider);
   });
 
   it("an outsider can't create a task on another tenant's board", async () => {

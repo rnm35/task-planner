@@ -8,8 +8,8 @@ production-grade, multi-user app. The original version is the first commit in th
 
 > **Status:** the foundation rebuild is complete, and **accounts** have landed: email +
 > password with email verification, password reset, and two-step verification (TOTP). The data
-> model and API are multi-tenant (workspaces, memberships, roles, and authorisation on every
-> request). Invites and rate limiting are next. Nothing is deployed yet.
+> model and API are multi-tenant: shared workspaces with owner/editor/viewer roles and invite
+> links, with authorisation on every request. Rate limiting is next. Nothing is deployed yet.
 
 ---
 
@@ -22,6 +22,9 @@ production-grade, multi-user app. The original version is the first commit in th
 - **Two-step verification**: set up an authenticator app by scanning a QR code, confirm with a
   code, and get 10 one-time recovery codes. Sign-in then needs the password plus a code. Recovery
   codes can be regenerated, and MFA turned off, after re-entering the password.
+- **Workspaces**: create as many as you like and switch between them. Owners invite people with
+  single-use links (as editor or viewer), change roles, remove members and delete the workspace;
+  any member can leave. Viewers see boards and tasks read-only.
 - **Boards**: create, rename, delete (deleting a board deletes its tasks), clear all tasks.
 - **Tasks**: create, edit, delete. Each has a title, description, status, priority
   (`low`/`medium`/`high`) and an optional due date. Edits send only the fields that changed.
@@ -87,8 +90,17 @@ tiers.
 - **Tenancy and authorisation.** `users ──< memberships >── workspaces ──< boards ──< tasks`.
   Every service method loads the target _together with the caller's role_ and calls
   `authorize()`. A non-member gets **404** (so IDs from other tenants aren't confirmed to exist).
-  A member without the right role gets **403**; writes need `editor` or `owner`. Every board and task endpoint has
-  tests for unauthenticated, other-tenant, viewer and editor callers.
+  A member without the right role gets **403**: writes need `editor`, managing the workspace
+  needs `owner`. Every workspace-scoped endpoint is tested against unauthenticated, other-tenant,
+  viewer, editor and owner callers. The role table lives in the shared package, so the UI hides
+  exactly what the API forbids.
+- **Workspace safety.** A workspace always keeps at least one owner. Role changes lock the
+  workspace row before reading anything, so two owners demoting each other at once can't leave it
+  ownerless (tested by forcing that interleaving).
+- **Invite links.** Single use, 7 days, never grant owner. The token (256 random bits) is stored
+  only as a SHA-256 hash, and travels in the URL fragment (`/invite#…`), which browsers never send
+  to a server, so it stays out of logs and Referer headers. Accepting is one conditional update,
+  so two people racing for the same link can't both get in (also tested by forcing the race).
 - **Dates.** A due date is a calendar date, not an instant. It is a Postgres `date`, sent as
   `"YYYY-MM-DD"` and never turned into a JS `Date` on the server. The client converts using local
   calendar fields. This fixes the original's off-by-one-day bug across timezones (tested in five
@@ -117,6 +129,16 @@ Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI
 | Method   | Path                                               | Description                               |
 | -------- | -------------------------------------------------- | ----------------------------------------- |
 | `GET`    | `/me`                                              | Current user and their workspaces + roles |
+| `POST`   | `/workspaces`                                      | Create a workspace (you become owner)     |
+| `PATCH`  | `/workspaces/:workspaceId`                         | Rename (owner)                            |
+| `DELETE` | `/workspaces/:workspaceId`                         | Delete with everything in it (owner)      |
+| `GET`    | `/workspaces/:workspaceId/members`                 | Members and roles                         |
+| `PATCH`  | `/workspaces/:workspaceId/members/:userId`         | Change a role (owner)                     |
+| `DELETE` | `/workspaces/:workspaceId/members/:userId`         | Remove (owner) or leave (yourself)        |
+| `GET`    | `/workspaces/:workspaceId/invites`                 | Pending invites (owner)                   |
+| `POST`   | `/workspaces/:workspaceId/invites`                 | Create an invite link (owner)             |
+| `DELETE` | `/workspaces/:workspaceId/invites/:inviteId`       | Revoke an invite (owner)                  |
+| `POST`   | `/invites/preview`, `/invites/accept`              | Inspect / accept a link `{ token }`       |
 | `GET`    | `/workspaces/:workspaceId/boards`                  | List boards                               |
 | `POST`   | `/workspaces/:workspaceId/boards`                  | Create a board `{ name }`                 |
 | `GET`    | `/workspaces/:workspaceId/tasks?dueFrom=…&dueTo=…` | Tasks due in a date range (calendar)      |
@@ -188,14 +210,14 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 
 ## Testing
 
-| Package           | Tests                                                      |
-| ----------------- | ---------------------------------------------------------- |
-| `packages/shared` | 49 unit (schemas, date helpers in 5 timezones)             |
-| `apps/web`        | 17 unit (API client, sorting without mutation, form ↔ API) |
-| `apps/api`        | 47 unit + 165 integration against a real PostgreSQL        |
+| Package           | Tests                                                       |
+| ----------------- | ----------------------------------------------------------- |
+| `packages/shared` | 61 unit (schemas, permissions, date helpers in 5 timezones) |
+| `apps/web`        | 19 unit (API client, sorting without mutation, form ↔ API)  |
+| `apps/api`        | 56 unit + 236 integration against a real PostgreSQL         |
 
-278 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 57 s, almost all of it in the API
+372 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 64 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -206,13 +228,16 @@ sessions, and CSRF rejection. Two-step verification tests compute real TOTP code
 enrolment URI: enrolment, MFA sign-in, attempt limits, account lockout, and single-use recovery
 codes. Email tests read links out of an in-memory outbox and follow them: verification (once
 only, tampered, expired), enumeration-safe sign-up and reset, single-use and expiring reset
-tokens, and open-redirect checks. They start a throwaway embedded
+tokens, and open-redirect checks. Workspace tests cover roles, the last-owner rule and invites,
+including two race conditions forced deterministically by holding row locks from a second
+connection. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
 ## Limitations and roadmap
 
-- No invites, rate limiting or passkeys yet (planned next). Until rate limiting lands, the
-  "resend link" and "reset password" endpoints can be used to send many emails to one address.
+- No rate limiting or passkeys yet (rate limiting is next). Until it lands, the "resend link"
+  and "reset password" endpoints can be used to send many emails to one address.
+- Invites are shareable links only; they aren't emailed yet.
 - Email delivery through Resend is implemented and unit-tested against a mocked API, but hasn't
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so

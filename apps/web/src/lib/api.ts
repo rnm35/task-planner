@@ -1,4 +1,12 @@
 import {
+  createdInviteSchema,
+  inviteListSchema,
+  invitePreviewSchema,
+  memberListSchema,
+  memberSchema,
+  workspaceMembershipSchema,
+  type CreateInviteBody,
+  type WorkspaceRole,
   boardListSchema,
   boardSchema,
   clearBoardResponseSchema,
@@ -105,6 +113,34 @@ export const api = {
   updateTask: (taskId: string, patch: UpdateTaskBody) =>
     request("PATCH", `/tasks/${id(taskId)}`, taskSchema, patch),
   deleteTask: (taskId: string) => request("DELETE", `/tasks/${id(taskId)}`, null),
+
+  createWorkspace: (name: string) =>
+    request("POST", "/workspaces", workspaceMembershipSchema, { name }),
+  renameWorkspace: (workspaceId: string, name: string) =>
+    request("PATCH", `/workspaces/${id(workspaceId)}`, workspaceMembershipSchema, { name }),
+  deleteWorkspace: (workspaceId: string) =>
+    request("DELETE", `/workspaces/${id(workspaceId)}`, null),
+
+  listMembers: (workspaceId: string) =>
+    request("GET", `/workspaces/${id(workspaceId)}/members`, memberListSchema),
+  changeRole: (workspaceId: string, userId: string, role: WorkspaceRole) =>
+    request("PATCH", `/workspaces/${id(workspaceId)}/members/${id(userId)}`, memberSchema, {
+      role,
+    }),
+  removeMember: (workspaceId: string, userId: string) =>
+    request("DELETE", `/workspaces/${id(workspaceId)}/members/${id(userId)}`, null),
+
+  listInvites: (workspaceId: string) =>
+    request("GET", `/workspaces/${id(workspaceId)}/invites`, inviteListSchema),
+  createInvite: (workspaceId: string, body: CreateInviteBody) =>
+    request("POST", `/workspaces/${id(workspaceId)}/invites`, createdInviteSchema, body),
+  revokeInvite: (workspaceId: string, inviteId: string) =>
+    request("DELETE", `/workspaces/${id(workspaceId)}/invites/${id(inviteId)}`, null),
+  // Tokens go in the body, never the URL (they would end up in logs).
+  previewInvite: (token: string) =>
+    request("POST", "/invites/preview", invitePreviewSchema, { token }),
+  acceptInvite: (token: string) =>
+    request("POST", "/invites/accept", workspaceMembershipSchema, { token }),
 };
 
 /** A message suitable for showing to the user. */
