@@ -24,7 +24,10 @@ import { rejectCrossSiteRequests } from "./http/csrf";
 import { registerErrorHandling } from "./http/error-handler";
 import { requireActor } from "./http/request-context";
 import { authRoutes } from "./http/routes/auth";
+import { AnthropicProvider } from "./ai/anthropic";
+import type { AiProvider } from "./ai/provider";
 import { activityRoutes } from "./http/routes/activity";
+import { aiRoutes } from "./http/routes/ai";
 import { boardRoutes } from "./http/routes/boards";
 import { commentRoutes } from "./http/routes/comments";
 import { healthRoutes } from "./http/routes/health";
@@ -38,13 +41,29 @@ import { PresenceTracker } from "./realtime/presence";
 import { createServices } from "./services";
 
 export interface AppOptions {
-  config: Pick<Config, "LOG_LEVEL" | "TRUST_PROXY" | "API_RATE_LIMIT_PER_MINUTE"> & AuthConfig;
+  config: Pick<
+    Config,
+    | "LOG_LEVEL"
+    | "TRUST_PROXY"
+    | "API_RATE_LIMIT_PER_MINUTE"
+    | "ANTHROPIC_API_KEY"
+    | "AI_MODEL"
+    | "AI_DAILY_TOKENS_PER_USER"
+    | "AI_DAILY_REQUESTS_PER_USER"
+    | "AI_DAILY_TOKENS_TOTAL"
+  > &
+    AuthConfig;
   db: Db;
   /** The pool `db` uses; the realtime listener holds one connection from it for LISTEN. */
   pool: Pool;
   auth: Auth;
   /** Defaults to the session cookie. Tests may substitute their own way of naming the caller. */
   resolveActor?: ActorResolver;
+  /**
+   * The AI provider. Defaults to Anthropic when ANTHROPIC_API_KEY is set, else none (AI off).
+   * Tests pass a fake.
+   */
+  ai?: AiProvider | null;
   realtime?: {
     /** How often open board connections are pinged and re-checked. Default 30 s. */
     revalidateIntervalMs?: number;
@@ -102,7 +121,7 @@ function loggerOptions(config: AppOptions["config"]): FastifyServerOptions["logg
  * Builds the Fastify app without starting it. Dependencies (database, auth) are passed in, so
  * tests build the same app against a test database.
  */
-export async function buildApp({ config, db, pool, auth, resolveActor, realtime }: AppOptions) {
+export async function buildApp({ config, db, pool, auth, resolveActor, realtime, ai }: AppOptions) {
   const app = Fastify({
     logger: loggerOptions(config),
     genReqId,
@@ -161,6 +180,7 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime 
         { name: "Tasks" },
         { name: "Comments" },
         { name: "Activity" },
+        { name: "AI" },
         { name: "Health" },
       ],
     },
@@ -190,7 +210,20 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime 
   await app.register(healthRoutes, { db });
   await app.register(authRoutes, { auth, trustedOrigins: trustedOrigins(config) });
 
-  const services = createServices(db, { appOrigin: config.APP_ORIGIN });
+  const services = createServices(db, {
+    appOrigin: config.APP_ORIGIN,
+    ai:
+      ai !== undefined
+        ? ai
+        : config.ANTHROPIC_API_KEY
+          ? new AnthropicProvider(config.ANTHROPIC_API_KEY, { model: config.AI_MODEL })
+          : null,
+    aiLimits: {
+      tokensPerUser: config.AI_DAILY_TOKENS_PER_USER,
+      requestsPerUser: config.AI_DAILY_REQUESTS_PER_USER,
+      tokensTotal: config.AI_DAILY_TOKENS_TOTAL,
+    },
+  });
   await app.register(
     async (api) => {
       // Order matters: shed floods first, then reject cross-site writes, and only then do the
@@ -205,6 +238,7 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime 
       await api.register(taskRoutes, { services });
       await api.register(commentRoutes, { services });
       await api.register(activityRoutes, { services });
+      await api.register(aiRoutes, { services });
       await api.register(liveRoutes, {
         services,
         hub,

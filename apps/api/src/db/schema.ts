@@ -408,3 +408,18 @@ export const boardActivity = pgTable(
   ],
 );
 export type ActivityRow = typeof boardActivity.$inferSelect;
+
+/*
+ * AI usage per day, for the spending limits (ai/budget.ts). `scope` is "user:<id>" for one
+ * person's allowance or "all" for the whole server's. Days are UTC dates.
+ */
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    scope: text("scope").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    tokens: bigint("tokens", { mode: "number" }).notNull().default(0),
+    requests: integer("requests").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.scope, t.day] })],
+);

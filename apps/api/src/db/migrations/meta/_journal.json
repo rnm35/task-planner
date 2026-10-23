@@ -71,6 +71,13 @@
       "when": 1792784134977,
       "tag": "0009_board_activity",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1792788062874,
+      "tag": "0010_ai_usage",
+      "breakpoints": true
     }
   ]
 }

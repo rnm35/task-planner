@@ -2,6 +2,7 @@ import type { WorkspaceRole } from "@taskplanner/shared";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeEach, inject } from "vitest";
 import { buildApp, type App, type AppOptions } from "../src/app";
+import type { AiProvider } from "../src/ai/provider";
 import { createAuth, type Auth } from "../src/auth";
 import { createDatabase, type Database } from "../src/db/client";
 import { captureEmailSender, emailsSettled, type EmailMessage } from "../src/email";
@@ -32,6 +33,11 @@ export function testConfig(overrides: Partial<AppOptions["config"]> = {}): AppOp
     RATE_LIMIT_ENABLED: false,
     API_RATE_LIMIT_PER_MINUTE: 300,
     TRUST_PROXY: false,
+    ANTHROPIC_API_KEY: undefined,
+    AI_MODEL: "claude-opus-5-5",
+    AI_DAILY_TOKENS_PER_USER: 100_000,
+    AI_DAILY_REQUESTS_PER_USER: 100,
+    AI_DAILY_TOKENS_TOTAL: 2_000_000,
     ...overrides,
   };
 }
@@ -46,7 +52,12 @@ export interface TestContext {
 
 /** One app + pool per test file; every table and the email outbox are emptied before each test. */
 export function setupIntegration(
-  options: { sessions?: boolean; config?: Partial<AppOptions["config"]> } = {},
+  options: {
+    sessions?: boolean;
+    config?: Partial<AppOptions["config"]>;
+    /** An AI provider (tests pass a fake); none means AI features are off. */
+    ai?: AiProvider;
+  } = {},
 ): TestContext {
   const context = {} as TestContext;
   const outbox = captureEmailSender();
@@ -66,6 +77,7 @@ export function setupIntegration(
         config,
         db: context.database.db,
         pool: context.database.pool,
+        ai: options.ai ?? null,
         auth: context.auth,
         ...(options.sessions ? {} : { resolveActor: testResolver }),
       });
@@ -73,7 +85,7 @@ export function setupIntegration(
     })();
     await initialised;
     await context.database.db.execute(
-      sql`truncate table board_activity, task_comments, tasks, boards, invites, memberships, workspaces, sessions, accounts, verifications, two_factors, users, rate_limits, sign_in_throttles, email_send_log, board_presence restart identity cascade`,
+      sql`truncate table ai_usage, board_activity, task_comments, tasks, boards, invites, memberships, workspaces, sessions, accounts, verifications, two_factors, users, rate_limits, sign_in_throttles, email_send_log, board_presence restart identity cascade`,
     );
   });
 

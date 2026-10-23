@@ -37,6 +37,11 @@ export const queryKeys = {
     ["tasks", "due", workspaceId, range.dueFrom, range.dueTo] as const,
 };
 
+/** Optional server features (e.g. AI). They don't change while the app runs. */
+export function useFeatures() {
+  return useQuery({ queryKey: ["features"], queryFn: api.features, staleTime: Infinity });
+}
+
 export function useMe() {
   return useQuery({ queryKey: queryKeys.me, queryFn: api.me, staleTime: 5 * 60_000 });
 }

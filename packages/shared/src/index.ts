@@ -9,3 +9,4 @@ export * from "./permissions";
 export * from "./events";
 export * from "./comments";
 export * from "./activity";
+export * from "./ai";

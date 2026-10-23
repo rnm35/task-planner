@@ -38,6 +38,9 @@ production-grade, multi-user app. The original version is the first commit in th
 - **Comments** on tasks, live for everyone viewing the board. Authors can edit and delete their
   own; workspace owners can delete any.
 - **Activity log** per board: who added, changed, moved or deleted what, live, in a side panel.
+- **Describe a task in words** (optional, needs an Anthropic API key): "submit the report next
+  Friday, high priority" fills in the new-task form for you to check and save. Tested against a
+  stand-in provider; not yet run against the real API.
 - **Drag and drop** within and between columns, by mouse, touch or keyboard (Space to pick up,
   arrow keys to move, Space to drop), with screen-reader announcements.
 - **Conflict detection**: if someone else changed a task since you opened it, your save is
@@ -174,6 +177,12 @@ tiers.
   records a change that rolled back nor misses one that committed. Entries keep a snapshot of
   what they need (e.g. a deleted task's title); their per-kind shape is a Zod union in the
   shared package. Kept for 90 days.
+- **AI task entry.** The model (Claude, via structured outputs) only reads the note into fields;
+  the API works out due dates with plain calendar code (LLMs are unreliable at date arithmetic),
+  validates the result like any other input, and never saves anything: the person confirms. The
+  note is fenced as data in the prompt and can't close its fence. Daily token and request limits
+  per user and for the whole server are reserved atomically before each call, so concurrent
+  requests can't overspend (tested). Off, and hidden, without a key.
 - **Errors.** Every non-2xx response is `{ "error": { "code", "message", "details"? } }`.
   Validation details name the field (`body.title`). Unexpected errors are logged with the request
   ID and returned as a generic 500.
@@ -211,6 +220,8 @@ Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI
 | `DELETE` | `/boards/:boardId`                                 | Delete board and its tasks (204)             |
 | `GET`    | `/boards/:boardId/tasks`                           | Tasks in column order                        |
 | `POST`   | `/boards/:boardId/tasks`                           | Create a task                                |
+| `POST`   | `/boards/:boardId/tasks/draft`                     | AI: note → draft task (nothing saved)        |
+| `GET`    | `/features`                                        | `{ ai }`: optional features available        |
 | `DELETE` | `/boards/:boardId/tasks`                           | Clear the board → `{ deletedCount }`         |
 | `GET`    | `/tasks/:taskId`                                   | Get a task                                   |
 | `PATCH`  | `/tasks/:taskId`                                   | Update some fields (`version` required)      |
@@ -241,6 +252,7 @@ cp .env.example .env
 
 In `.env`, set `AUTH_SECRET` (at least 32 characters, e.g. the output of
 `openssl rand -base64 32`) and `DEMO_USER_PASSWORD` (12+ characters) for the seeded demo login.
+Optionally set `ANTHROPIC_API_KEY` to turn on AI task entry (it is off and hidden without one).
 
 Start PostgreSQL, either with Docker:
 
@@ -290,11 +302,11 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | Package           | Tests                                                       |
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
-| `apps/web`        | 48 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 65 unit + 354 integration against a real PostgreSQL         |
+| `apps/web`        | 49 unit (API client, sorting without mutation, form ↔ API)  |
+| `apps/api`        | 76 unit + 376 integration against a real PostgreSQL         |
 
-537 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 114 s, almost all of it in the API
+571 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 134 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -316,7 +328,8 @@ transaction, delivery from a second API instance, closing on lost access or sess
 presence (including a crashed instance's viewers expiring). Assignee tests include assigning
 someone while they are being removed from the workspace. Comment tests cover the permission
 rules and paging through comments that share a timestamp. Activity tests check what each
-change records, and that refused changes record nothing. Demo tests cover isolation between
+change records, and that refused changes record nothing. AI tests use a stand-in provider (no
+network, no cost) and cover the spending limits, including many requests at once. Demo tests cover isolation between
 visitors, the expiry, what a demo account may not do, and that cleanup deletes only demo data.
 They start a throwaway embedded PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI
 service container).
@@ -334,5 +347,7 @@ service container).
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
 - No CI, deployment, E2E tests or performance numbers yet.
-- The web bundle is 1,163 kB minified (350 kB gzip) with no code-splitting yet (`vite build`,
+- AI task entry hasn't been run against the real Claude API yet, and there is no accuracy
+  evaluation for it yet.
+- The web bundle is 1,166 kB minified (351 kB gzip) with no code-splitting yet (`vite build`,
   23 Oct 2026).

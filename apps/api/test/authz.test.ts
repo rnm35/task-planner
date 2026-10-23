@@ -1,4 +1,5 @@
 import type { CreatedInvite, MeResponse, Task } from "@taskplanner/shared";
+import { FakeAiProvider } from "./fake-ai";
 import { describe, expect, it } from "vitest";
 import { as, createUser, createWorkspace, setupIntegration, type TestContext } from "./helpers";
 
@@ -15,7 +16,8 @@ import { as, createUser, createWorkspace, setupIntegration, type TestContext } f
  * workspace the caller belongs to; they are covered in workspaces.test.ts.)
  */
 
-const ctx = setupIntegration();
+// A fake AI provider, so the AI endpoint answers too (no network, no cost).
+const ctx = setupIntegration({ ai: new FakeAiProvider() });
 
 interface Fixture {
   workspaceId: string;
@@ -143,6 +145,13 @@ const ENDPOINTS: Endpoint[] = [
     name: "clear board",
     method: "DELETE",
     url: (f) => `/api/v1/boards/${f.boardId}/tasks`,
+    requires: "write",
+  },
+  {
+    name: "draft task with AI",
+    method: "POST",
+    url: (f) => `/api/v1/boards/${f.boardId}/tasks/draft`,
+    body: { text: "Write the report by Friday", today: "2026-10-23" },
     requires: "write",
   },
   {

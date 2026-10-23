@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EMPTY_TASK, taskToFormValues, toCreateBody, toTaskPatch } from "./task-form";
+import {
+  draftToFormValues,
+  EMPTY_TASK,
+  taskToFormValues,
+  toCreateBody,
+  toTaskPatch,
+} from "./task-form";
 
 // Node re-reads TZ when it changes, so each case really runs in that timezone.
 afterEach(() => {
@@ -63,5 +69,25 @@ describe("assignee in the form", () => {
     expect(toTaskPatch({ assigneeId: ADA })).toEqual({ assigneeId: ADA });
     expect(toTaskPatch({ assigneeId: null })).toEqual({ assigneeId: null });
     expect(toTaskPatch({ title: "x" })).toEqual({ title: "x" });
+  });
+});
+
+describe("AI draft → form", () => {
+  it("fills every field, with the due date as a local calendar day", () => {
+    vi.stubEnv("TZ", "Pacific/Kiritimati");
+    const values = draftToFormValues({
+      title: "Submit the report",
+      description: "",
+      status: "todo",
+      priority: "high",
+      dueDate: "2026-10-30",
+    });
+    expect(values).toMatchObject({
+      title: "Submit the report",
+      priority: "high",
+      assigneeId: null,
+    });
+    // Round-trips to the same day it was given, in any timezone.
+    expect(toCreateBody(values).dueDate).toBe("2026-10-30");
   });
 });

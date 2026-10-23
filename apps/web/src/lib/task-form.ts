@@ -8,6 +8,7 @@ import {
   toIsoDate,
   type CreateTaskInput,
   type Task,
+  type TaskDraft,
   type UpdateTaskBody,
 } from "@taskplanner/shared";
 import { z } from "zod";
@@ -45,6 +46,18 @@ export function taskToFormValues(task: Task): TaskFormValues {
     priority: task.priority,
     dueDate: task.dueDate ? fromIsoDate(task.dueDate) : null,
     assigneeId: task.assigneeId,
+  };
+}
+
+/** Form values from an AI draft (the person checks them before saving). */
+export function draftToFormValues(draft: TaskDraft): TaskFormValues {
+  return {
+    title: draft.title,
+    description: draft.description,
+    status: draft.status,
+    priority: draft.priority,
+    dueDate: draft.dueDate ? fromIsoDate(draft.dueDate) : null,
+    assigneeId: null,
   };
 }
 

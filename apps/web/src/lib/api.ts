@@ -10,6 +10,8 @@ import {
   activityPageSchema,
   boardListSchema,
   boardSchema,
+  draftTaskResponseSchema,
+  featuresSchema,
   commentPageSchema,
   commentSchema,
   clearBoardResponseSchema,
@@ -119,6 +121,10 @@ export const api = {
   moveTask: (taskId: string, body: MoveTaskBody) =>
     request("POST", `/tasks/${id(taskId)}/move`, taskSchema, body),
   deleteTask: (taskId: string) => request("DELETE", `/tasks/${id(taskId)}`, null),
+
+  features: () => request("GET", "/features", featuresSchema),
+  draftTask: (boardId: string, body: { text: string; today: string }) =>
+    request("POST", `/boards/${id(boardId)}/tasks/draft`, draftTaskResponseSchema, body),
 
   listActivity: (boardId: string, before?: string) => {
     const query = before ? `?${new URLSearchParams({ before }).toString()}` : "";

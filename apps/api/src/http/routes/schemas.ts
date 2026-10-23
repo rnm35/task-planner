@@ -2,7 +2,7 @@ import { errorResponseSchema } from "@taskplanner/shared";
 import { z } from "zod";
 
 /** Documents the error responses a route can return (also used to serialise them). */
-export function errors(...statuses: Array<400 | 401 | 403 | 404 | 409>) {
+export function errors(...statuses: Array<400 | 401 | 403 | 404 | 409 | 429 | 503>) {
   return Object.fromEntries(statuses.map((status) => [status, errorResponseSchema]));
 }
 

@@ -66,6 +66,17 @@ const configSchema = z.object({
     .string()
     .optional()
     .transform((value) => value || undefined),
+  /** Turns on the AI features (Anthropic). Without it they are off and hidden in the web app. */
+  ANTHROPIC_API_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value || undefined),
+  /** The Claude model used for AI features. */
+  AI_MODEL: z.string().min(1).default("claude-opus-5-5"),
+  /** Daily AI limits (UTC days): tokens and requests per user, and tokens for the whole server. */
+  AI_DAILY_TOKENS_PER_USER: z.coerce.number().int().positive().default(100_000),
+  AI_DAILY_REQUESTS_PER_USER: z.coerce.number().int().positive().default(100),
+  AI_DAILY_TOKENS_TOTAL: z.coerce.number().int().positive().default(2_000_000),
 });
 
 /** Cross-field rules that a per-field schema can't express. */
