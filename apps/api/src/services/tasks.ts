@@ -3,9 +3,11 @@ import type {
   DueDateRangeQuery,
   MoveTaskBody,
   Task,
+  TaskStatus,
   UpdateTaskBody,
 } from "@taskplanner/shared";
 import type { Db, Tx } from "../db/client";
+import type { TaskRow } from "../db/schema";
 import { AppError, ConflictError } from "../errors";
 import type { Actor } from "../http/actor";
 import { findBoardWithRole, lockBoard } from "../repositories/boards";
@@ -13,6 +15,7 @@ import * as tasksRepo from "../repositories/tasks";
 import { findMembership, lockMembershipForAssignment } from "../repositories/workspaces";
 import { notifyChange } from "../realtime/changes";
 import { authorize } from "./authz";
+import { changedTaskFields, recordActivity } from "./activity";
 import { toTaskDto } from "./mappers";
 import { isColumnChange, planTaskUpdate, positionAfter, positionBetween } from "./task-rules";
 
@@ -91,6 +94,12 @@ export class TaskService {
       });
       // Delivered to live clients only if this transaction commits (see realtime/changes.ts).
       await notifyChange(tx, { kind: "task", boardId, taskId: row.id });
+      await recordActivity(tx, {
+        boardId,
+        actorId: actor.userId,
+        taskId: row.id,
+        change: { kind: "task.created", data: { title: row.title, status: row.status } },
+      });
       return toTaskDto(row);
     });
   }
@@ -124,8 +133,41 @@ export class TaskService {
       );
       if (!row) throw staleTask();
       await notifyChange(tx, { kind: "task", boardId: current.boardId, taskId });
+      await this.logUpdate(tx, actor, current, patch, row.title, row.status);
       return toTaskDto(row);
     });
+  }
+
+  /** One entry for a column change and one for other edits (none if nothing really changed). */
+  private async logUpdate(
+    tx: Tx,
+    actor: Actor,
+    before: TaskRow,
+    patch: UpdateTaskBody,
+    title: string,
+    status: TaskStatus,
+  ) {
+    const base = { boardId: before.boardId, actorId: actor.userId, taskId: before.id };
+    if (status !== before.status) {
+      await recordActivity(tx, {
+        ...base,
+        change: { kind: "task.moved", data: { title, from: before.status, to: status } },
+      });
+    }
+    const fields = changedTaskFields(before, patch);
+    if (fields.length > 0) {
+      await recordActivity(tx, {
+        ...base,
+        change: {
+          kind: "task.updated",
+          data: {
+            title,
+            fields,
+            ...(fields.includes("assigneeId") && { assigneeId: patch.assigneeId ?? null }),
+          },
+        },
+      });
+    }
   }
 
   /**
@@ -169,6 +211,18 @@ export class TaskService {
       });
       if (!row) throw staleTask();
       await notifyChange(tx, { kind: "task", boardId: current.boardId, taskId });
+      // Reordering within a column isn't logged; changing column is.
+      if (row.status !== current.status) {
+        await recordActivity(tx, {
+          boardId: current.boardId,
+          actorId: actor.userId,
+          taskId,
+          change: {
+            kind: "task.moved",
+            data: { title: row.title, from: current.status, to: row.status },
+          },
+        });
+      }
       return toTaskDto(row);
     });
   }
@@ -180,6 +234,13 @@ export class TaskService {
         "write",
         "Task",
       );
+      // Logged before the delete; the entry's task_id then becomes null (ON DELETE SET NULL).
+      await recordActivity(tx, {
+        boardId: task.boardId,
+        actorId: actor.userId,
+        taskId,
+        change: { kind: "task.deleted", data: { title: task.title } },
+      });
       await tasksRepo.deleteTask(tx, taskId);
       await notifyChange(tx, { kind: "task", boardId: task.boardId, taskId });
     });

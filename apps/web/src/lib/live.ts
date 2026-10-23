@@ -10,6 +10,7 @@ import {
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { BASE_URL } from "./api";
+import { prependActivity, type ActivityPages } from "./activity";
 import { removeComment, upsertComment, type CommentPages } from "./comments";
 import { queryKeys } from "./queries";
 import { compareBoardOrder } from "./tasks";
@@ -69,6 +70,9 @@ function applyEvent(queryClient: QueryClient, event: BoardEvent): void {
   if (event.type === "comment.upserted") {
     refreshMembersIfNeeded(queryClient, [event.comment.authorId]);
   }
+  if (event.type === "activity.added") {
+    refreshMembersIfNeeded(queryClient, [event.activity.actorId]);
+  }
   switch (event.type) {
     case "task.upserted":
     case "task.deleted":
@@ -102,6 +106,12 @@ function applyEvent(queryClient: QueryClient, event: BoardEvent): void {
       // The event doesn't say which task; remove it from whichever cached thread has it.
       queryClient.setQueriesData<CommentPages>({ queryKey: queryKeys.allComments }, (data) =>
         data ? removeComment(data, event.commentId) : data,
+      );
+      return;
+    case "activity.added":
+      // Only if the panel has loaded the feed; otherwise it loads fresh when opened.
+      queryClient.setQueryData<ActivityPages>(queryKeys.activity(event.boardId), (data) =>
+        data ? prependActivity(data, event.activity) : data,
       );
       return;
     case "presence":

@@ -7,15 +7,16 @@ import {
   type CreateCommentBody,
   type UpdateCommentBody,
 } from "@taskplanner/shared";
-import { z } from "zod";
 import type { Db, Tx } from "../db/client";
 import type { CommentRow } from "../db/schema";
-import { AppError, ForbiddenError, NotFoundError } from "../errors";
+import { ForbiddenError, NotFoundError } from "../errors";
 import type { Actor } from "../http/actor";
 import { notifyChange } from "../realtime/changes";
 import * as commentsRepo from "../repositories/comments";
 import { findTaskWithRole } from "../repositories/tasks";
+import { recordActivity } from "./activity";
 import { authorize } from "./authz";
+import { decodeCursor, pageOf } from "./cursor";
 
 export function toCommentDto(row: CommentRow): Comment {
   return {
@@ -26,29 +27,6 @@ export function toCommentDto(row: CommentRow): Comment {
     createdAt: row.createdAt.toISOString(),
     editedAt: row.editedAt?.toISOString() ?? null,
   };
-}
-
-/*
- * Pagination cursors are opaque to clients: base64url of [createdAt, id] of the oldest comment
- * on the page. Decoding validates both parts, so a tampered cursor is a 400, not a SQL error.
- */
-const cursorSchema = z.tuple([z.iso.datetime(), z.uuid()]);
-
-function encodeCursor(row: CommentRow): string {
-  return Buffer.from(JSON.stringify([row.createdAt.toISOString(), row.id])).toString("base64url");
-}
-
-function decodeCursor(cursor: string): { createdAt: Date; id: string } {
-  try {
-    const [createdAt, id] = cursorSchema.parse(
-      JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
-    );
-    return { createdAt: new Date(createdAt), id };
-  } catch {
-    throw new AppError(400, "VALIDATION_ERROR", "Invalid cursor", [
-      { path: "querystring.before", message: "Not a cursor from a previous page" },
-    ]);
-  }
 }
 
 /**
@@ -64,13 +42,9 @@ export class CommentService {
     authorize(await findTaskWithRole(this.db, taskId, actor.userId), "read", "Task");
     const before = query.before ? decodeCursor(query.before) : null;
     const rows = await commentsRepo.listCommentsPage(this.db, taskId, before, query.limit);
-    const page = rows.slice(0, query.limit);
-    const oldest = page.at(-1);
-    return {
-      // Fetched newest first (to page backwards from the end); shown oldest first.
-      items: page.reverse().map(toCommentDto),
-      olderCursor: rows.length > query.limit && oldest ? encodeCursor(oldest) : null,
-    };
+    const { page, nextCursor } = pageOf(rows, query.limit);
+    // Fetched newest first (to page backwards from the end); shown oldest first.
+    return { items: page.reverse().map(toCommentDto), olderCursor: nextCursor };
   }
 
   async create(actor: Actor, taskId: string, body: CreateCommentBody): Promise<Comment> {
@@ -82,6 +56,12 @@ export class CommentService {
         body: body.body,
       });
       await notifyChange(tx, { kind: "comment", boardId: task.boardId, commentId: row.id });
+      await recordActivity(tx, {
+        boardId: task.boardId,
+        actorId: actor.userId,
+        taskId,
+        change: { kind: "comment.added", data: { title: task.title } },
+      });
       return toCommentDto(row);
     });
   }

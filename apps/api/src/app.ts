@@ -24,6 +24,7 @@ import { rejectCrossSiteRequests } from "./http/csrf";
 import { registerErrorHandling } from "./http/error-handler";
 import { requireActor } from "./http/request-context";
 import { authRoutes } from "./http/routes/auth";
+import { activityRoutes } from "./http/routes/activity";
 import { boardRoutes } from "./http/routes/boards";
 import { commentRoutes } from "./http/routes/comments";
 import { healthRoutes } from "./http/routes/health";
@@ -159,6 +160,7 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime 
         { name: "Boards" },
         { name: "Tasks" },
         { name: "Comments" },
+        { name: "Activity" },
         { name: "Health" },
       ],
     },
@@ -202,6 +204,7 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime 
       await api.register(boardRoutes, { services });
       await api.register(taskRoutes, { services });
       await api.register(commentRoutes, { services });
+      await api.register(activityRoutes, { services });
       await api.register(liveRoutes, {
         services,
         hub,

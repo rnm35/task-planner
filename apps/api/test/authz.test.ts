@@ -145,6 +145,12 @@ const ENDPOINTS: Endpoint[] = [
     url: (f) => `/api/v1/boards/${f.boardId}/tasks`,
     requires: "write",
   },
+  {
+    name: "board activity",
+    method: "GET",
+    url: (f) => `/api/v1/boards/${f.boardId}/activity`,
+    requires: "read",
+  },
   { name: "get task", method: "GET", url: (f) => `/api/v1/tasks/${f.taskId}`, requires: "read" },
   {
     name: "update task",

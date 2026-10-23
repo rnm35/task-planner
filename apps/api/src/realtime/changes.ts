@@ -22,6 +22,8 @@ export const changeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("task"), boardId: z.uuid(), taskId: z.uuid() }),
   /** A comment was added, edited or deleted. */
   z.object({ kind: z.literal("comment"), boardId: z.uuid(), commentId: z.uuid() }),
+  /** An activity log entry was recorded. */
+  z.object({ kind: z.literal("activity"), boardId: z.uuid(), activityId: z.uuid() }),
   /** A board was renamed. */
   z.object({ kind: z.literal("board"), boardId: z.uuid() }),
   z.object({ kind: z.literal("board-deleted"), boardId: z.uuid() }),

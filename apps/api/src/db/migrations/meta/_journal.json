@@ -64,6 +64,13 @@
       "when": 1792768036676,
       "tag": "0008_task_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1792784134977,
+      "tag": "0009_board_activity",
+      "breakpoints": true
     }
   ]
 }

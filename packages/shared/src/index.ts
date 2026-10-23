@@ -8,3 +8,4 @@ export * from "./auth";
 export * from "./permissions";
 export * from "./events";
 export * from "./comments";
+export * from "./activity";

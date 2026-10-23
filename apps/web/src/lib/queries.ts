@@ -31,6 +31,7 @@ export const queryKeys = {
   // Not under ["tasks"]: a task change shouldn't refetch every open comment thread.
   allComments: ["comments"] as const,
   comments: (taskId: string) => ["comments", taskId] as const,
+  activity: (boardId: string) => ["activity", boardId] as const,
   boardTasks: (boardId: string) => ["tasks", "board", boardId] as const,
   dueTasks: (workspaceId: string, range: DueDateRangeQuery) =>
     ["tasks", "due", workspaceId, range.dueFrom, range.dueTo] as const,
@@ -224,6 +225,17 @@ export function useTaskComments(taskId: string) {
     queryFn: ({ pageParam }) => api.listComments(taskId, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.olderCursor ?? undefined,
+  });
+}
+
+/** A board's activity log, newest first; `fetchNextPage` loads older entries. */
+export function useBoardActivity(boardId: string, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.activity(boardId),
+    queryFn: ({ pageParam }) => api.listActivity(boardId, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.olderCursor ?? undefined,
+    enabled,
   });
 }
 

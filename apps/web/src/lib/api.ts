@@ -7,6 +7,7 @@ import {
   workspaceMembershipSchema,
   type CreateInviteBody,
   type WorkspaceRole,
+  activityPageSchema,
   boardListSchema,
   boardSchema,
   commentPageSchema,
@@ -118,6 +119,11 @@ export const api = {
   moveTask: (taskId: string, body: MoveTaskBody) =>
     request("POST", `/tasks/${id(taskId)}/move`, taskSchema, body),
   deleteTask: (taskId: string) => request("DELETE", `/tasks/${id(taskId)}`, null),
+
+  listActivity: (boardId: string, before?: string) => {
+    const query = before ? `?${new URLSearchParams({ before }).toString()}` : "";
+    return request("GET", `/boards/${id(boardId)}/activity${query}`, activityPageSchema);
+  },
 
   listComments: (taskId: string, before?: string) => {
     const query = before ? `?${new URLSearchParams({ before }).toString()}` : "";

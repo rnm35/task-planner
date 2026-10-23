@@ -1,4 +1,5 @@
 import type { Db } from "../db/client";
+import { ActivityService } from "./activity";
 import { BoardService } from "./boards";
 import { CommentService } from "./comments";
 import { TaskService } from "./tasks";
@@ -9,6 +10,7 @@ export interface Services {
   boards: BoardService;
   tasks: TaskService;
   comments: CommentService;
+  activity: ActivityService;
 }
 
 export function createServices(db: Db, options: { appOrigin: string }): Services {
@@ -17,5 +19,6 @@ export function createServices(db: Db, options: { appOrigin: string }): Services
     boards: new BoardService(db),
     tasks: new TaskService(db),
     comments: new CommentService(db),
+    activity: new ActivityService(db),
   };
 }

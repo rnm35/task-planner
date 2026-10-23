@@ -5,6 +5,7 @@ import { useParams } from "react-router";
 import AddTaskDialog from "@/components/custom/add-task-dialog";
 import AppHeader from "@/components/custom/app-header";
 import BoardActions from "@/components/custom/board-actions";
+import BoardActivity from "@/components/custom/board-activity";
 import BoardColumns from "@/components/custom/board-columns";
 import BoardViewers from "@/components/custom/board-viewers";
 import { Badge } from "@/components/ui/badge";
@@ -73,6 +74,7 @@ export default function BoardPage() {
   return (
     <div className="flex flex-col">
       <AppHeader title={board.data?.name}>
+        <BoardActivity boardId={boardId} />
         {canWrite && <AddTaskDialog boardId={boardId} />}
         {canWrite && board.data && <BoardActions board={board.data} />}
       </AppHeader>

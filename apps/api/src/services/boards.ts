@@ -6,6 +6,7 @@ import * as boardsRepo from "../repositories/boards";
 import { deleteTasksForBoard } from "../repositories/tasks";
 import { findMembership } from "../repositories/workspaces";
 import { notifyChange } from "../realtime/changes";
+import { recordActivity } from "./activity";
 import { authorize } from "./authz";
 import { toBoardDto } from "./mappers";
 
@@ -42,12 +43,20 @@ export class BoardService {
   // live clients only on commit (see realtime/changes.ts).
 
   async rename(actor: Actor, boardId: string, body: UpdateBoardBody): Promise<Board> {
-    authorize(await this.findWithRole(actor, boardId), "write", "Board");
+    const before = authorize(await this.findWithRole(actor, boardId), "write", "Board");
     return this.db.transaction(async (tx) => {
       const row = await boardsRepo.renameBoard(tx, boardId, body.name);
       // Deleted between the check and the update.
       if (!row) throw new NotFoundError("Board");
       await notifyChange(tx, { kind: "board", boardId });
+      if (row.name !== before.name) {
+        await recordActivity(tx, {
+          boardId,
+          actorId: actor.userId,
+          taskId: null,
+          change: { kind: "board.renamed", data: { from: before.name, to: row.name } },
+        });
+      }
       return toBoardDto(row);
     });
   }
@@ -66,6 +75,12 @@ export class BoardService {
     return this.db.transaction(async (tx) => {
       const deleted = await deleteTasksForBoard(tx, boardId);
       await notifyChange(tx, { kind: "board-cleared", boardId });
+      await recordActivity(tx, {
+        boardId,
+        actorId: actor.userId,
+        taskId: null,
+        change: { kind: "board.cleared", data: { count: deleted } },
+      });
       return deleted;
     });
   }

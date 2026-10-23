@@ -119,6 +119,7 @@ describe("OpenAPI", () => {
     expect(spec.openapi).toMatch(/^3\./);
     expect(Object.keys(spec.paths).sort()).toEqual([
       "/api/v1/boards/{boardId}",
+      "/api/v1/boards/{boardId}/activity",
       "/api/v1/boards/{boardId}/tasks",
       "/api/v1/comments/{commentId}",
       "/api/v1/invites/accept",

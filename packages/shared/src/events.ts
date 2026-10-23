@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { activitySchema } from "./activity";
 import { boardSchema } from "./boards";
 import { commentSchema } from "./comments";
 import { idSchema } from "./common";
@@ -30,6 +31,8 @@ export const boardEventSchema = z.discriminatedUnion("type", [
   /** A comment on one of the board's tasks was added or edited: its full current state. */
   z.object({ type: z.literal("comment.upserted"), boardId: idSchema, comment: commentSchema }),
   z.object({ type: z.literal("comment.deleted"), boardId: idSchema, commentId: idSchema }),
+  /** Something was added to the board's activity log. */
+  z.object({ type: z.literal("activity.added"), boardId: idSchema, activity: activitySchema }),
   /**
    * Everyone who has the board open right now (the receiver included), each once however many
    * tabs they have, in the order they arrived. Sent whenever someone opens or leaves it.

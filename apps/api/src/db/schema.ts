@@ -8,6 +8,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -378,3 +379,32 @@ export const taskComments = pgTable(
   ],
 );
 export type CommentRow = typeof taskComments.$inferSelect;
+
+/*
+ * A board's activity log. Written by the services in the same transaction as the change it
+ * describes, so it never records something that rolled back nor misses something that
+ * committed. `data` holds the kind-specific details (shape: activityChangeSchema in
+ * packages/shared). Millisecond timestamps, for the same exact-cursor reason as comments.
+ */
+export const boardActivity = pgTable(
+  "board_activity",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    boardId: uuid("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    // SET NULL, not CASCADE: "deleted task X" must survive the task.
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    kind: text("kind").notNull(),
+    data: jsonb("data").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Serves "a page of this board's activity, newest first" (keyset pagination).
+    index("board_activity_board_created_idx").on(t.boardId, t.createdAt, t.id),
+    // Serves pruning old entries.
+    index("board_activity_created_idx").on(t.createdAt),
+  ],
+);
+export type ActivityRow = typeof boardActivity.$inferSelect;

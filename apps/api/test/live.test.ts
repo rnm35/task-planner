@@ -187,6 +187,24 @@ describe("events", () => {
     });
   });
 
+  it("pushes new activity log entries", async () => {
+    const { users, boardId, editor } = await fixture();
+    const live = await connect(users.viewer, boardId);
+    const task = (
+      await editor.post(`/api/v1/boards/${boardId}/tasks`, { title: "Logged" })
+    ).json<Task>();
+    expect(await nextEvent(live, (e) => e.type === "activity.added")).toMatchObject({
+      type: "activity.added",
+      boardId,
+      activity: {
+        kind: "task.created",
+        actorId: users.editor,
+        taskId: task.id,
+        data: { title: "Logged", status: "todo" },
+      },
+    });
+  });
+
   it("pushes added, edited and deleted comments", async () => {
     const { users, boardId, editor } = await fixture();
     const task = (

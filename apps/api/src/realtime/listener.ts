@@ -1,7 +1,9 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { Db } from "../db/client";
+import { findActivity } from "../repositories/activity";
 import { findBoard } from "../repositories/boards";
+import { toActivityDto } from "../services/activity";
 import { findComment } from "../repositories/comments";
 import { toCommentDto } from "../services/comments";
 import { findTask } from "../repositories/tasks";
@@ -160,6 +162,17 @@ export class ChangeListener {
             type: "comment.deleted",
             boardId,
             commentId: change.commentId,
+          });
+        }
+        return;
+      }
+      case "activity": {
+        const row = await findActivity(this.db, change.activityId);
+        if (row) {
+          this.hub.broadcast(boardId, {
+            type: "activity.added",
+            boardId,
+            activity: toActivityDto(row),
           });
         }
         return;
