@@ -161,6 +161,19 @@ const ENDPOINTS: Endpoint[] = [
     requires: "write",
   },
   {
+    name: "list comments",
+    method: "GET",
+    url: (f) => `/api/v1/tasks/${f.taskId}/comments`,
+    requires: "read",
+  },
+  {
+    name: "add comment",
+    method: "POST",
+    url: (f) => `/api/v1/tasks/${f.taskId}/comments`,
+    body: { body: "Looks good" },
+    requires: "write",
+  },
+  {
     name: "delete task",
     method: "DELETE",
     url: (f) => `/api/v1/tasks/${f.taskId}`,

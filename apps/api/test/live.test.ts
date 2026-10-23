@@ -2,6 +2,7 @@ import {
   LIVE_CLOSE_CODES,
   type Board,
   type BoardEvent,
+  type Comment,
   type Task,
   type WorkspaceRole,
 } from "@taskplanner/shared";
@@ -183,6 +184,33 @@ describe("events", () => {
       type: "task.deleted",
       boardId,
       taskId: created.id,
+    });
+  });
+
+  it("pushes added, edited and deleted comments", async () => {
+    const { users, boardId, editor } = await fixture();
+    const task = (
+      await editor.post(`/api/v1/boards/${boardId}/tasks`, { title: "T" })
+    ).json<Task>();
+    const live = await connect(users.viewer, boardId);
+
+    const comment = (
+      await editor.post(`/api/v1/tasks/${task.id}/comments`, { body: "On it" })
+    ).json<Comment>();
+    expect(await nextEvent(live, (e) => e.type === "comment.upserted")).toEqual({
+      type: "comment.upserted",
+      boardId,
+      comment,
+    });
+    await editor.patch(`/api/v1/comments/${comment.id}`, { body: "Done" });
+    expect(
+      await nextEvent(live, (e) => e.type === "comment.upserted" && e.comment.body === "Done"),
+    ).toMatchObject({ comment: { id: comment.id, editedAt: expect.any(String) } });
+    await editor.delete(`/api/v1/comments/${comment.id}`);
+    expect(await nextEvent(live, (e) => e.type === "comment.deleted")).toEqual({
+      type: "comment.deleted",
+      boardId,
+      commentId: comment.id,
     });
   });
 

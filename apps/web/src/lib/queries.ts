@@ -8,9 +8,10 @@ import {
   type WorkspaceAction,
   type WorkspaceRole,
 } from "@taskplanner/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api, ApiError } from "./api";
+import { removeComment, upsertComment, type CommentPages } from "./comments";
 import { applyMove } from "./tasks";
 import { getSelectedWorkspaceId, subscribeToWorkspaceSelection } from "./workspace-selection";
 
@@ -22,10 +23,14 @@ import { getSelectedWorkspaceId, subscribeToWorkspaceSelection } from "./workspa
 export const queryKeys = {
   me: ["me"] as const,
   boards: (workspaceId: string) => ["boards", workspaceId] as const,
+  allMembers: ["members"] as const,
   members: (workspaceId: string) => ["members", workspaceId] as const,
   invites: (workspaceId: string) => ["invites", workspaceId] as const,
   board: (boardId: string) => ["board", boardId] as const,
   allTasks: ["tasks"] as const,
+  // Not under ["tasks"]: a task change shouldn't refetch every open comment thread.
+  allComments: ["comments"] as const,
+  comments: (taskId: string) => ["comments", taskId] as const,
   boardTasks: (boardId: string) => ["tasks", "board", boardId] as const,
   dueTasks: (workspaceId: string, range: DueDateRangeQuery) =>
     ["tasks", "due", workspaceId, range.dueFrom, range.dueTo] as const,
@@ -207,6 +212,42 @@ export function useMoveTask(boardId: string) {
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.allTasks }),
   });
+}
+
+/**
+ * A task's comments, a page at a time (newest page first; see lib/comments.ts for the cache
+ * shape). `fetchNextPage` loads older comments.
+ */
+export function useTaskComments(taskId: string) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.comments(taskId),
+    queryFn: ({ pageParam }) => api.listComments(taskId, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.olderCursor ?? undefined,
+  });
+}
+
+/** Adding, editing and deleting comments; each writes the result straight into the cache. */
+export function useCommentMutations(taskId: string) {
+  const queryClient = useQueryClient();
+  const key = queryKeys.comments(taskId);
+  const update = (change: (data: CommentPages) => CommentPages) =>
+    queryClient.setQueryData<CommentPages>(key, (data) => (data ? change(data) : data));
+  return {
+    add: useMutation({
+      mutationFn: (body: string) => api.addComment(taskId, body),
+      onSuccess: (comment) => update((data) => upsertComment(data, comment)),
+    }),
+    edit: useMutation({
+      mutationFn: (vars: { commentId: string; body: string }) =>
+        api.editComment(vars.commentId, vars.body),
+      onSuccess: (comment) => update((data) => upsertComment(data, comment)),
+    }),
+    remove: useMutation({
+      mutationFn: (commentId: string) => api.deleteComment(commentId),
+      onSuccess: (_result, commentId) => update((data) => removeComment(data, commentId)),
+    }),
+  };
 }
 
 export function useBoardMutations(workspaceId: string | undefined) {

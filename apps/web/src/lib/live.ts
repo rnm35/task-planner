@@ -3,12 +3,14 @@ import {
   LIVE_CLOSE_CODES,
   type BoardEvent,
   type Task,
+  type MemberList,
   type TaskList,
   type Viewer,
 } from "@taskplanner/shared";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { BASE_URL } from "./api";
+import { removeComment, upsertComment, type CommentPages } from "./comments";
 import { queryKeys } from "./queries";
 import { compareBoardOrder } from "./tasks";
 
@@ -39,8 +41,34 @@ export function applyEventToTasks(tasks: readonly Task[], event: BoardEvent): Ta
   }
 }
 
+/**
+ * Whether any of these people is missing from every cached member list (pure; tested). Names
+ * of assignees and comment authors come from the member list, so an event naming someone who
+ * just joined means the cached list is out of date.
+ */
+export function mentionsUnknownPeople(
+  memberLists: ReadonlyArray<MemberList | undefined>,
+  userIds: ReadonlyArray<string | null>,
+): boolean {
+  const known = new Set(memberLists.flatMap((list) => list?.items.map((m) => m.userId) ?? []));
+  return userIds.some((id) => id !== null && !known.has(id));
+}
+
+function refreshMembersIfNeeded(queryClient: QueryClient, userIds: Array<string | null>): void {
+  const lists = queryClient
+    .getQueriesData<MemberList>({ queryKey: queryKeys.allMembers })
+    .map(([, data]) => data);
+  if (mentionsUnknownPeople(lists, userIds)) {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.allMembers });
+  }
+}
+
 function applyEvent(queryClient: QueryClient, event: BoardEvent): void {
   const tasksKey = queryKeys.boardTasks(event.boardId);
+  if (event.type === "task.upserted") refreshMembersIfNeeded(queryClient, [event.task.assigneeId]);
+  if (event.type === "comment.upserted") {
+    refreshMembersIfNeeded(queryClient, [event.comment.authorId]);
+  }
   switch (event.type) {
     case "task.upserted":
     case "task.deleted":
@@ -63,6 +91,18 @@ function applyEvent(queryClient: QueryClient, event: BoardEvent): void {
     case "resync":
       void queryClient.invalidateQueries({ queryKey: tasksKey });
       void queryClient.invalidateQueries({ queryKey: queryKeys.board(event.boardId) });
+      return;
+    case "comment.upserted":
+      // Only threads someone has open are cached; others load fresh when opened.
+      queryClient.setQueryData<CommentPages>(queryKeys.comments(event.comment.taskId), (data) =>
+        data ? upsertComment(data, event.comment) : data,
+      );
+      return;
+    case "comment.deleted":
+      // The event doesn't say which task; remove it from whichever cached thread has it.
+      queryClient.setQueriesData<CommentPages>({ queryKey: queryKeys.allComments }, (data) =>
+        data ? removeComment(data, event.commentId) : data,
+      );
       return;
     case "presence":
       return; // not cached data; useBoardLive keeps it in component state

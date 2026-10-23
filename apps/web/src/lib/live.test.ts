@@ -1,6 +1,6 @@
 import type { Task } from "@taskplanner/shared";
 import { describe, expect, it } from "vitest";
-import { applyEventToTasks } from "./live";
+import { applyEventToTasks, mentionsUnknownPeople } from "./live";
 import { applyMove, groupByStatus } from "./tasks";
 
 const BOARD = "00000000-0000-4000-8000-0000000000b0";
@@ -78,5 +78,26 @@ describe("optimistic moves survive a live update", () => {
       task: { ...task("b", "a1", 2), title: "edited" },
     });
     expect(ids(groupByStatus(after).todo)).toEqual(["a", "c", "b"]);
+  });
+});
+
+describe("mentionsUnknownPeople", () => {
+  const member = (userId: string) => ({
+    userId,
+    displayName: userId,
+    email: `${userId}@example.test`,
+    role: "editor" as const,
+    joinedAt: "2026-10-23T12:00:00.000Z",
+  });
+  const lists = [{ items: [member("ada"), member("grace")] }, undefined];
+
+  it("is false when everyone is in a cached member list, or nobody is named", () => {
+    expect(mentionsUnknownPeople(lists, ["ada", "grace"])).toBe(false);
+    expect(mentionsUnknownPeople(lists, [null])).toBe(false);
+  });
+
+  it("is true when someone isn't in any cached list (e.g. they just joined)", () => {
+    expect(mentionsUnknownPeople(lists, ["linus"])).toBe(true);
+    expect(mentionsUnknownPeople([], ["ada"])).toBe(true);
   });
 });

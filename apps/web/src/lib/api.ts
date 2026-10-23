@@ -9,6 +9,8 @@ import {
   type WorkspaceRole,
   boardListSchema,
   boardSchema,
+  commentPageSchema,
+  commentSchema,
   clearBoardResponseSchema,
   errorResponseSchema,
   meResponseSchema,
@@ -116,6 +118,16 @@ export const api = {
   moveTask: (taskId: string, body: MoveTaskBody) =>
     request("POST", `/tasks/${id(taskId)}/move`, taskSchema, body),
   deleteTask: (taskId: string) => request("DELETE", `/tasks/${id(taskId)}`, null),
+
+  listComments: (taskId: string, before?: string) => {
+    const query = before ? `?${new URLSearchParams({ before }).toString()}` : "";
+    return request("GET", `/tasks/${id(taskId)}/comments${query}`, commentPageSchema);
+  },
+  addComment: (taskId: string, body: string) =>
+    request("POST", `/tasks/${id(taskId)}/comments`, commentSchema, { body }),
+  editComment: (commentId: string, body: string) =>
+    request("PATCH", `/comments/${id(commentId)}`, commentSchema, { body }),
+  deleteComment: (commentId: string) => request("DELETE", `/comments/${id(commentId)}`, null),
 
   createWorkspace: (name: string) =>
     request("POST", "/workspaces", workspaceMembershipSchema, { name }),

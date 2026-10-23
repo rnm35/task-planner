@@ -35,6 +35,8 @@ production-grade, multi-user app. The original version is the first commit in th
   deleted tasks, renames) as they happen, across API instances, and reconnects by itself.
 - **Presence**: see who else has the board open.
 - **Assignees**: give a task to one member of the workspace; their initials show on the card.
+- **Comments** on tasks, live for everyone viewing the board. Authors can edit and delete their
+  own; workspace owners can delete any.
 - **Drag and drop** within and between columns, by mouse, touch or keyboard (Space to pick up,
   arrow keys to move, Space to drop), with screen-reader announcements.
 - **Conflict detection**: if someone else changed a task since you opened it, your save is
@@ -162,6 +164,11 @@ tiers.
   their assignments in that workspace in the same transaction. The membership check takes a
   shared row lock, so an assignment racing that member's removal either finishes first and is
   cleared, or sees them gone (tested by forcing the interleaving).
+- **Comments.** Plain text (rendered as text, never HTML). Writing needs edit access; only the
+  author edits; the author or an owner deletes. The same rule functions in the shared package
+  drive the API checks and which buttons the UI shows. Threads page backwards with a keyset
+  cursor on `(created_at, id)` rather than OFFSET, so paging stays fast and new comments can't
+  cause repeats or gaps (tested with ten comments in the same millisecond).
 - **Errors.** Every non-2xx response is `{ "error": { "code", "message", "details"? } }`.
   Validation details name the field (`body.title`). Unexpected errors are logged with the request
   ID and returned as a generic 500.
@@ -203,11 +210,15 @@ Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI
 | `GET`    | `/tasks/:taskId`                                   | Get a task                                   |
 | `PATCH`  | `/tasks/:taskId`                                   | Update some fields (`version` required)      |
 | `POST`   | `/tasks/:taskId/move`                              | Drag and drop `{ version, status, afterId }` |
+| `GET`    | `/tasks/:taskId/comments?before=&limit=`           | A page of comments, oldest first             |
+| `POST`   | `/tasks/:taskId/comments`                          | Comment `{ body }` (write access)            |
+| `PATCH`  | `/comments/:commentId`                             | Edit your own comment                        |
+| `DELETE` | `/comments/:commentId`                             | Delete (author or owner)                     |
 | `DELETE` | `/tasks/:taskId`                                   | Delete (204)                                 |
 
 Live updates: `GET /api/v1/boards/:boardId/live` (WebSocket). The server sends JSON events
 (`task.upserted`, `task.deleted`, `board.updated`, `board.deleted`, `board.cleared`, `resync`,
-`presence`;
+`comment.upserted`, `comment.deleted`, `presence`;
 schemas in `packages/shared/src/events.ts`) and closes with 4401 when the session ends or 4404
 when access to the board ends.
 
@@ -272,12 +283,12 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 
 | Package           | Tests                                                       |
 | ----------------- | ----------------------------------------------------------- |
-| `packages/shared` | 67 unit (schemas, permissions, date helpers in 5 timezones) |
-| `apps/web`        | 38 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 62 unit + 316 integration against a real PostgreSQL         |
+| `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
+| `apps/web`        | 44 unit (API client, sorting without mutation, form ↔ API)  |
+| `apps/api`        | 62 unit + 341 integration against a real PostgreSQL         |
 
-483 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 98 s, almost all of it in the API
+517 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 110 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -297,7 +308,8 @@ cover drag-and-drop moves, including two drops into the same gap at once. Live-u
 open real WebSocket connections: handshake checks, every event type, no event for a rolled-back
 transaction, delivery from a second API instance, closing on lost access or session, and
 presence (including a crashed instance's viewers expiring). Assignee tests include assigning
-someone while they are being removed from the workspace. Demo tests cover isolation between visitors, the expiry, what a demo account may
+someone while they are being removed from the workspace. Comment tests cover the permission
+rules and paging through comments that share a timestamp. Demo tests cover isolation between visitors, the expiry, what a demo account may
 not do, and that cleanup deletes only demo data. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
@@ -313,7 +325,7 @@ PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No comments or activity log yet.
+- No activity log yet.
 - No CI, deployment, E2E tests or performance numbers yet.
-- The web bundle is 1,143 kB minified (345 kB gzip) with no code-splitting yet (`vite build`,
+- The web bundle is 1,157 kB minified (348 kB gzip) with no code-splitting yet (`vite build`,
   23 Oct 2026).

@@ -19,6 +19,7 @@ import { errorMessage } from "@/lib/api";
 import { initials } from "@/lib/people";
 import { useTaskMutations, useWorkspaceMembers } from "@/lib/queries";
 import { taskToFormValues, toTaskPatch, type TaskFormValues } from "@/lib/task-form";
+import TaskComments from "./task-comments";
 import TaskForm from "./task-form";
 
 const PRIORITY_BADGE: Record<Task["priority"], string> = {
@@ -89,7 +90,10 @@ export default function TaskCard({
             </CardHeader>
           </Card>
         </DialogTrigger>
-        <DialogContent className="sm:max-w-[425px]" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[90vh] overflow-y-auto sm:max-w-[425px]"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>{task.title}</DialogTitle>
           </DialogHeader>
@@ -106,6 +110,7 @@ export default function TaskCard({
               }
             />
           )}
+          {open && <TaskComments taskId={task.id} />}
         </DialogContent>
       </Dialog>
       {dragHandle && <div className="absolute right-2 top-2">{dragHandle}</div>}

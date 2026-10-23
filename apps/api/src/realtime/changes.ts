@@ -20,6 +20,8 @@ export const CHANGES_CHANNEL = "board_changes";
 export const changeSchema = z.discriminatedUnion("kind", [
   /** A task was created, updated, moved or deleted. */
   z.object({ kind: z.literal("task"), boardId: z.uuid(), taskId: z.uuid() }),
+  /** A comment was added, edited or deleted. */
+  z.object({ kind: z.literal("comment"), boardId: z.uuid(), commentId: z.uuid() }),
   /** A board was renamed. */
   z.object({ kind: z.literal("board"), boardId: z.uuid() }),
   z.object({ kind: z.literal("board-deleted"), boardId: z.uuid() }),

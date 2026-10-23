@@ -25,6 +25,7 @@ import { registerErrorHandling } from "./http/error-handler";
 import { requireActor } from "./http/request-context";
 import { authRoutes } from "./http/routes/auth";
 import { boardRoutes } from "./http/routes/boards";
+import { commentRoutes } from "./http/routes/comments";
 import { healthRoutes } from "./http/routes/health";
 import { meRoutes } from "./http/routes/me";
 import { taskRoutes } from "./http/routes/tasks";
@@ -157,6 +158,7 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime 
         { name: "Invites" },
         { name: "Boards" },
         { name: "Tasks" },
+        { name: "Comments" },
         { name: "Health" },
       ],
     },
@@ -199,6 +201,7 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime 
       await api.register(workspaceRoutes, { services });
       await api.register(boardRoutes, { services });
       await api.register(taskRoutes, { services });
+      await api.register(commentRoutes, { services });
       await api.register(liveRoutes, {
         services,
         hub,

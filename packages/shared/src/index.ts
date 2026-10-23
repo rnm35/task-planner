@@ -7,3 +7,4 @@ export * from "./dates";
 export * from "./auth";
 export * from "./permissions";
 export * from "./events";
+export * from "./comments";

@@ -351,3 +351,30 @@ export const boardPresence = pgTable(
     index("board_presence_instance_idx").on(t.instanceId),
   ],
 );
+
+/*
+ * Comments on a task. Timestamps are kept to the millisecond (precision 3), the same precision
+ * as a JavaScript Date, so a (created_at, id) pagination cursor survives the round trip to the
+ * client exactly. With Postgres's default microseconds, a cursor built from a Date would be
+ * slightly off and pages could skip or repeat a comment.
+ */
+export const taskComments = pgTable(
+  "task_comments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    // The comment outlives its author's account (shown as a former member).
+    authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    editedAt: timestamp("edited_at", { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    // Serves "a page of this task's comments, newest first" (keyset pagination).
+    index("task_comments_task_created_idx").on(t.taskId, t.createdAt, t.id),
+    check("task_comments_body_check", sql`char_length(btrim(${t.body})) between 1 and 2000`),
+  ],
+);
+export type CommentRow = typeof taskComments.$inferSelect;

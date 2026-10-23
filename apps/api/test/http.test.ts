@@ -120,10 +120,12 @@ describe("OpenAPI", () => {
     expect(Object.keys(spec.paths).sort()).toEqual([
       "/api/v1/boards/{boardId}",
       "/api/v1/boards/{boardId}/tasks",
+      "/api/v1/comments/{commentId}",
       "/api/v1/invites/accept",
       "/api/v1/invites/preview",
       "/api/v1/me",
       "/api/v1/tasks/{taskId}",
+      "/api/v1/tasks/{taskId}/comments",
       "/api/v1/tasks/{taskId}/move",
       "/api/v1/workspaces",
       "/api/v1/workspaces/{workspaceId}",

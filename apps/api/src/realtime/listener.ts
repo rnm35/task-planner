@@ -2,6 +2,8 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { Db } from "../db/client";
 import { findBoard } from "../repositories/boards";
+import { findComment } from "../repositories/comments";
+import { toCommentDto } from "../services/comments";
 import { findTask } from "../repositories/tasks";
 import { toBoardDto, toTaskDto } from "../services/mappers";
 import { CHANGES_CHANNEL, changeSchema, type Change } from "./changes";
@@ -143,6 +145,23 @@ export class ChangeListener {
         const row = await findBoard(this.db, boardId);
         if (row)
           this.hub.broadcast(boardId, { type: "board.updated", boardId, board: toBoardDto(row) });
+        return;
+      }
+      case "comment": {
+        const row = await findComment(this.db, change.commentId);
+        if (row) {
+          this.hub.broadcast(boardId, {
+            type: "comment.upserted",
+            boardId,
+            comment: toCommentDto(row),
+          });
+        } else {
+          this.hub.broadcast(boardId, {
+            type: "comment.deleted",
+            boardId,
+            commentId: change.commentId,
+          });
+        }
         return;
       }
       case "presence":

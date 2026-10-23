@@ -58,6 +58,7 @@ export const memberSchema = z
   .meta({ id: "Member" });
 export type Member = z.infer<typeof memberSchema>;
 export const memberListSchema = listOf(memberSchema).meta({ id: "MemberList" });
+export type MemberList = z.infer<typeof memberListSchema>;
 
 export const memberParamsSchema = z.object({ workspaceId: idSchema, userId: idSchema });
 export const updateMemberBodySchema = z.strictObject({ role: workspaceRoleSchema });
