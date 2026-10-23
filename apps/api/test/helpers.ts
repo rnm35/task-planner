@@ -73,7 +73,7 @@ export function setupIntegration(
     })();
     await initialised;
     await context.database.db.execute(
-      sql`truncate table tasks, boards, invites, memberships, workspaces, sessions, accounts, verifications, two_factors, users, rate_limits, sign_in_throttles, email_send_log restart identity cascade`,
+      sql`truncate table tasks, boards, invites, memberships, workspaces, sessions, accounts, verifications, two_factors, users, rate_limits, sign_in_throttles, email_send_log, board_presence restart identity cascade`,
     );
   });
 

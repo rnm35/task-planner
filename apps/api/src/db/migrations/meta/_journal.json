@@ -43,6 +43,13 @@
       "when": 1792761699091,
       "tag": "0005_demo_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1792766150217,
+      "tag": "0006_board_presence",
+      "breakpoints": true
     }
   ]
 }

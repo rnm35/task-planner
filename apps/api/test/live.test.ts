@@ -6,7 +6,8 @@ import {
   type WorkspaceRole,
 } from "@taskplanner/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type WebSocket from "ws";
+import type { AddressInfo } from "node:net";
+import WebSocket from "ws";
 import { buildApp, type App } from "../src/app";
 import { createAuth } from "../src/auth";
 import { captureEmailSender } from "../src/email";
@@ -35,38 +36,50 @@ afterEach(() => {
   for (const socket of open.splice(0)) socket.terminate();
 });
 
+/**
+ * The port an app is listening on. The tests use real TCP connections, not `injectWS`: its
+ * in-memory streams never deliver the server-side "close" event, which presence depends on.
+ */
+const ports = new WeakMap<App, number>();
+async function portOf(app: App): Promise<number> {
+  let port = ports.get(app);
+  if (port === undefined) {
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    port = (app.server.address() as AddressInfo).port;
+    ports.set(app, port);
+  }
+  return port;
+}
+
 async function connect(
   userId: string | null,
   boardId: string,
   options: { app?: App; headers?: Record<string, string> } = {},
 ): Promise<Live> {
+  const port = await portOf(options.app ?? ctx.app);
   const events: BoardEvent[] = [];
   let code: number | undefined;
-  const socket = await (options.app ?? ctx.app).injectWS(
-    `/api/v1/boards/${boardId}/live`,
-    {
-      headers: {
-        origin: TEST_APP_ORIGIN,
-        ...(userId && { [TEST_USER_HEADER]: userId }),
-        ...options.headers,
-      },
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/api/v1/boards/${boardId}/live`, {
+    headers: {
+      origin: TEST_APP_ORIGIN,
+      ...(userId && { [TEST_USER_HEADER]: userId }),
+      ...options.headers,
     },
-    {
-      onInit(ws) {
-        ws.on("message", (data) => {
-          const text = Array.isArray(data)
-            ? Buffer.concat(data)
-            : data instanceof ArrayBuffer
-              ? Buffer.from(data)
-              : data;
-          events.push(JSON.parse(text.toString("utf8")) as BoardEvent);
-        });
-        ws.on("close", (closeCode) => {
-          code = closeCode;
-        });
-      },
-    },
-  );
+  });
+  socket.on("message", (data: Buffer) => {
+    events.push(JSON.parse(data.toString("utf8")) as BoardEvent);
+  });
+  socket.on("close", (closeCode) => {
+    code = closeCode;
+  });
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", () => resolve());
+    // A refused handshake is an ordinary HTTP response (401, 403, 404, 400).
+    socket.once("unexpected-response", (_request, response) => {
+      reject(new Error(`Unexpected server response: ${response.statusCode}`));
+    });
+    socket.once("error", reject);
+  });
   open.push(socket);
   return { socket, events, closeCode: () => code };
 }
@@ -297,6 +310,7 @@ async function secondApp(
   options: {
     resolveActor?: NonNullable<Parameters<typeof buildApp>[0]["resolveActor"]>;
     revalidateIntervalMs?: number;
+    presenceHeartbeatMs?: number;
   } = {},
 ) {
   const config = testConfig();
@@ -311,8 +325,133 @@ async function secondApp(
         const userId = request.headers[TEST_USER_HEADER];
         return typeof userId === "string" ? { userId } : null;
       }),
-    realtime: { revalidateIntervalMs: options.revalidateIntervalMs ?? 30_000 },
+    realtime: {
+      revalidateIntervalMs: options.revalidateIntervalMs ?? 30_000,
+      presenceHeartbeatMs: options.presenceHeartbeatMs ?? 20_000,
+    },
   });
   await app.ready();
   return app;
 }
+
+describe("presence (who has the board open)", () => {
+  /** Display names in the latest presence event this connection received. */
+  const viewing = (live: Live) => {
+    const latest = live.events.findLast((e) => e.type === "presence");
+    return latest?.type === "presence" ? latest.viewers.map((v) => v.displayName) : undefined;
+  };
+  const expectViewing = (live: Live, names: string[]) =>
+    vi.waitFor(() => expect(viewing(live)).toEqual(names), { timeout: 5_000, interval: 10 });
+
+  it("tells everyone on the board who is there, in the order they arrived", async () => {
+    const { users, boardId } = await fixture();
+    const viewer = await connect(users.viewer, boardId);
+    await expectViewing(viewer, ["viewer"]);
+    const editor = await connect(users.editor, boardId);
+    await expectViewing(editor, ["viewer", "editor"]);
+    await expectViewing(viewer, ["viewer", "editor"]);
+  });
+
+  it("removes someone when they close the board", async () => {
+    const { users, boardId } = await fixture();
+    const viewer = await connect(users.viewer, boardId);
+    const editor = await connect(users.editor, boardId);
+    await expectViewing(viewer, ["viewer", "editor"]);
+    editor.socket.close();
+    await expectViewing(viewer, ["viewer"]);
+  });
+
+  it("lists a person once however many tabs they have, until their last tab closes", async () => {
+    const { users, boardId } = await fixture();
+    const viewer = await connect(users.viewer, boardId);
+    const firstTab = await connect(users.editor, boardId);
+    const secondTab = await connect(users.editor, boardId);
+    await expectViewing(viewer, ["viewer", "editor"]);
+
+    firstTab.socket.close();
+    // Wait for the close to be processed (a presence event follows it), then check.
+    await vi.waitFor(async () => {
+      const { rows } = await ctx.database.pool.query(
+        "select count(*)::int as n from board_presence",
+      );
+      expect(rows[0].n).toBe(2);
+    });
+    await expectViewing(viewer, ["viewer", "editor"]);
+    secondTab.socket.close();
+    await expectViewing(viewer, ["viewer"]);
+  });
+
+  it("drops a removed member from the list", async () => {
+    const { users, workspaceId, boardId, owner } = await fixture();
+    const editor = await connect(users.editor, boardId);
+    await connect(users.viewer, boardId);
+    await expectViewing(editor, ["editor", "viewer"]);
+    await owner.delete(`/api/v1/workspaces/${workspaceId}/members/${users.viewer}`);
+    await expectViewing(editor, ["editor"]);
+  });
+
+  it("includes people connected to another API instance", async () => {
+    const { users, boardId } = await fixture();
+    const second = await secondApp();
+    try {
+      const here = await connect(users.viewer, boardId);
+      await connect(users.editor, boardId, { app: second });
+      await expectViewing(here, ["viewer", "editor"]);
+
+      // A clean shutdown of that instance removes its viewers and says so.
+      await second.close();
+      await expectViewing(here, ["viewer"]);
+    } finally {
+      await second.close();
+    }
+  });
+
+  it("forgets viewers held by an instance that stopped without cleaning up", async () => {
+    const { users, boardId } = await fixture();
+    const here = await connect(users.viewer, boardId);
+    await expectViewing(here, ["viewer"]);
+
+    // A row from an instance that has since crashed: present, but nobody refreshes it.
+    const crashed = "00000000-0000-4000-8000-00000000dead";
+    await ctx.database.pool.query(
+      `insert into board_presence (connection_id, board_id, user_id, instance_id)
+       values (gen_random_uuid(), $1, $2, $3)`,
+      [boardId, users.editor, crashed],
+    );
+    await notifyChange(ctx.database.db, { kind: "presence", boardId });
+    await expectViewing(here, ["viewer", "editor"]);
+
+    // Once it is older than three heartbeats, it no longer counts, and the next heartbeat (of
+    // any instance) deletes it and re-announces the board.
+    await ctx.database.pool.query(
+      "update board_presence set last_seen_at = now() - interval '10 minutes' where instance_id = $1",
+      [crashed],
+    );
+    expect((await ctx.app.realtime.presence.viewers(boardId)).map((v) => v.displayName)).toEqual([
+      "viewer",
+    ]);
+    await ctx.app.realtime.presence.heartbeat();
+    await expectViewing(here, ["viewer"]);
+    const { rows } = await ctx.database.pool.query(
+      "select count(*)::int as n from board_presence where instance_id = $1",
+      [crashed],
+    );
+    expect(rows[0].n).toBe(0);
+  });
+
+  it("keeps its own connections fresh: the heartbeat doesn't delete live viewers", async () => {
+    const { users, boardId } = await fixture();
+    const second = await secondApp({ presenceHeartbeatMs: 50 });
+    try {
+      const live = await connect(users.viewer, boardId, { app: second });
+      await expectViewing(live, ["viewer"]);
+      // Many heartbeats later (stale after 150 ms), the viewer is still listed.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect((await second.realtime.presence.viewers(boardId)).map((v) => v.userId)).toEqual([
+        users.viewer,
+      ]);
+    } finally {
+      await second.close();
+    }
+  });
+});

@@ -24,6 +24,8 @@ export const changeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("board"), boardId: z.uuid() }),
   z.object({ kind: z.literal("board-deleted"), boardId: z.uuid() }),
   z.object({ kind: z.literal("board-cleared"), boardId: z.uuid() }),
+  /** Someone opened or left the board (realtime/presence.ts). */
+  z.object({ kind: z.literal("presence"), boardId: z.uuid() }),
   /** A member's role changed or they left/were removed: re-check their open connections now. */
   z.object({ kind: z.literal("access"), workspaceId: z.uuid(), userId: z.uuid() }),
 ]);

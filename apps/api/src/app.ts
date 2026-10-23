@@ -32,6 +32,7 @@ import { liveRoutes } from "./http/routes/live";
 import { workspaceRoutes } from "./http/routes/workspaces";
 import { BoardHub } from "./realtime/hub";
 import { ChangeListener } from "./realtime/listener";
+import { PresenceTracker } from "./realtime/presence";
 import { createServices } from "./services";
 
 export interface AppOptions {
@@ -45,13 +46,15 @@ export interface AppOptions {
   realtime?: {
     /** How often open board connections are pinged and re-checked. Default 30 s. */
     revalidateIntervalMs?: number;
+    /** How often this instance refreshes its presence rows. Default 20 s (stale after 60 s). */
+    presenceHeartbeatMs?: number;
   };
 }
 
 declare module "fastify" {
   interface FastifyInstance {
     /** This instance's live board connections and the change listener feeding them. */
-    realtime: { hub: BoardHub; listener: ChangeListener };
+    realtime: { hub: BoardHub; listener: ChangeListener; presence: PresenceTracker };
   }
 }
 
@@ -166,10 +169,19 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime 
   // anything large, so incoming messages are capped at 4 KiB.
   await app.register(websocket, { options: { maxPayload: 4096 } });
   const hub = new BoardHub();
-  const listener = new ChangeListener(pool, db, hub, app.log);
-  app.decorate("realtime", { hub, listener });
-  app.addHook("onReady", () => listener.start());
-  app.addHook("onClose", () => listener.stop());
+  const presence = new PresenceTracker(db, app.log, realtime?.presenceHeartbeatMs ?? 20_000);
+  const listener = new ChangeListener(pool, db, hub, presence, app.log);
+  app.decorate("realtime", { hub, listener, presence });
+  app.addHook("onReady", async () => {
+    await listener.start();
+    presence.start();
+  });
+  // Sockets are closed first (preClose); then this instance's presence rows go, and the
+  // listener stops once their NOTIFYs have been handled.
+  app.addHook("onClose", async () => {
+    await presence.stop();
+    await listener.stop();
+  });
 
   await app.register(healthRoutes, { db });
   await app.register(authRoutes, { auth, trustedOrigins: trustedOrigins(config) });
@@ -190,6 +202,7 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime 
       await api.register(liveRoutes, {
         services,
         hub,
+        presence,
         resolveActor: resolveActor ?? sessionResolver(auth),
         trustedOrigins: trustedOrigins(config),
         revalidateIntervalMs: realtime?.revalidateIntervalMs ?? 30_000,

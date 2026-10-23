@@ -2,6 +2,7 @@ import { boardParamsSchema, LIVE_CLOSE_CODES, type BoardEvent } from "@taskplann
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { AppError, ForbiddenError } from "../../errors";
 import type { BoardHub, LiveClient } from "../../realtime/hub";
+import type { PresenceTracker } from "../../realtime/presence";
 import type { Services } from "../../services";
 import type { ActorResolver } from "../actor";
 import { comesFromTrustedOrigin } from "../csrf";
@@ -15,6 +16,7 @@ const CLOSE_TOO_SLOW = 1013;
 export interface LiveOptions {
   services: Services;
   hub: BoardHub;
+  presence: PresenceTracker;
   resolveActor: ActorResolver;
   trustedOrigins: readonly string[];
   /** How often to ping the client and re-check its session and access. */
@@ -38,7 +40,7 @@ export interface LiveOptions {
  * drops it if the previous ping got no answer (a dead network path that never sent a close).
  */
 export const liveRoutes: FastifyPluginAsyncZod<LiveOptions> = async (app, options) => {
-  const { services, hub, resolveActor, trustedOrigins, revalidateIntervalMs } = options;
+  const { services, hub, presence, resolveActor, trustedOrigins, revalidateIntervalMs } = options;
 
   app.get(
     "/boards/:boardId/live",
@@ -108,9 +110,23 @@ export const liveRoutes: FastifyPluginAsyncZod<LiveOptions> = async (app, option
       // Subscribed from here on, so a refetch that starts now can't miss a change: anything
       // committed earlier is in the refetch, anything later arrives as an event.
       client.send({ type: "resync", boardId });
+
+      // Announce the new viewer to everyone on the board (this client included). If the socket
+      // closes before the row is written, the row is removed as soon as it exists.
+      const presenceRow = presence.join(boardId, actor.userId).catch((error: unknown) => {
+        request.log.warn({ err: error }, "couldn't record presence");
+        return null;
+      });
       socket.on("close", () => {
         clearInterval(timer);
         hub.leave(boardId, client);
+        void presenceRow.then((connectionId) =>
+          connectionId
+            ? presence.leave(connectionId).catch((error: unknown) => {
+                request.log.warn({ err: error }, "couldn't remove presence");
+              })
+            : undefined,
+        );
       });
     },
   );

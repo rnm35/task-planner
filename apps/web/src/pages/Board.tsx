@@ -6,6 +6,7 @@ import AddTaskDialog from "@/components/custom/add-task-dialog";
 import AppHeader from "@/components/custom/app-header";
 import BoardActions from "@/components/custom/board-actions";
 import BoardColumns from "@/components/custom/board-columns";
+import BoardViewers from "@/components/custom/board-viewers";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -77,7 +78,10 @@ export default function BoardPage() {
       </AppHeader>
 
       <main className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6">
-        <LiveIndicator status={live} />
+        <div className="flex items-center justify-end gap-4">
+          <BoardViewers viewers={live.viewers} />
+          <LiveIndicator status={live.status} />
+        </div>
         <div className="flex items-center gap-3 uppercase">
           {TASK_STATUSES.map((status) => (
             <div key={status} className="flex flex-1 items-center justify-between space-x-2">
@@ -165,7 +169,7 @@ function LiveIndicator({ status }: { status: LiveStatus }) {
     <p
       role="status"
       aria-live="polite"
-      className="flex items-center justify-end gap-2 text-xs text-muted-foreground"
+      className="flex items-center gap-2 text-xs text-muted-foreground"
     >
       <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />
       {text}

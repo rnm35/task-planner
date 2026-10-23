@@ -4,6 +4,7 @@ import {
   type BoardEvent,
   type Task,
   type TaskList,
+  type Viewer,
 } from "@taskplanner/shared";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -63,6 +64,8 @@ function applyEvent(queryClient: QueryClient, event: BoardEvent): void {
       void queryClient.invalidateQueries({ queryKey: tasksKey });
       void queryClient.invalidateQueries({ queryKey: queryKeys.board(event.boardId) });
       return;
+    case "presence":
+      return; // not cached data; useBoardLive keeps it in component state
   }
 }
 
@@ -84,13 +87,17 @@ const MAX_RETRY_MS = 30_000;
  * resync on every (re)connect, so changes made while disconnected are fetched then. It doesn't
  * reconnect when the server says the session ended or access is gone: it refetches instead, and
  * the usual 401/404 handling takes over.
+ *
+ * Also returns who else has the board open (`presence` events); empty while disconnected,
+ * since the list can't be trusted then.
  */
-export function useBoardLive(boardId: string): LiveStatus {
+export function useBoardLive(boardId: string): { status: LiveStatus; viewers: Viewer[] } {
   const queryClient = useQueryClient();
   // Keyed by board, so switching boards reads "connecting" until the new socket opens.
-  const [state, setState] = useState<{ boardId: string; status: LiveStatus }>({
+  const [state, setState] = useState<{ boardId: string; status: LiveStatus; viewers: Viewer[] }>({
     boardId,
     status: "connecting",
+    viewers: [],
   });
 
   useEffect(() => {
@@ -99,7 +106,12 @@ export function useBoardLive(boardId: string): LiveStatus {
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
     let stopped = false;
-    const setStatus = (status: LiveStatus) => setState({ boardId, status });
+    const setStatus = (status: LiveStatus) =>
+      setState((current) => ({
+        boardId,
+        status,
+        viewers: status === "live" && current.boardId === boardId ? current.viewers : [],
+      }));
 
     const connect = () => {
       socket = new WebSocket(liveUrl(boardId));
@@ -115,7 +127,13 @@ export function useBoardLive(boardId: string): LiveStatus {
           return;
         }
         const event = boardEventSchema.safeParse(data);
-        if (event.success) applyEvent(queryClient, event.data);
+        if (!event.success) return;
+        if (event.data.type === "presence") {
+          const { viewers } = event.data;
+          setState((current) => ({ ...current, boardId, viewers }));
+        } else {
+          applyEvent(queryClient, event.data);
+        }
       };
       socket.onclose = (event) => {
         if (stopped) return;
@@ -143,5 +161,7 @@ export function useBoardLive(boardId: string): LiveStatus {
     };
   }, [boardId, queryClient]);
 
-  return state.boardId === boardId ? state.status : "connecting";
+  return state.boardId === boardId
+    ? { status: state.status, viewers: state.viewers }
+    : { status: "connecting", viewers: [] };
 }

@@ -6,6 +6,7 @@ import { findTask } from "../repositories/tasks";
 import { toBoardDto, toTaskDto } from "../services/mappers";
 import { CHANGES_CHANNEL, changeSchema, type Change } from "./changes";
 import type { BoardHub } from "./hub";
+import type { PresenceTracker } from "./presence";
 
 const MIN_RETRY_MS = 500;
 const MAX_RETRY_MS = 30_000;
@@ -34,6 +35,7 @@ export class ChangeListener {
     private readonly pool: Pool,
     private readonly db: Db,
     private readonly hub: BoardHub,
+    private readonly presence: PresenceTracker,
     private readonly log: FastifyBaseLogger,
   ) {}
 
@@ -143,6 +145,13 @@ export class ChangeListener {
           this.hub.broadcast(boardId, { type: "board.updated", boardId, board: toBoardDto(row) });
         return;
       }
+      case "presence":
+        this.hub.broadcast(boardId, {
+          type: "presence",
+          boardId,
+          viewers: await this.presence.viewers(boardId),
+        });
+        return;
       case "board-cleared":
         this.hub.broadcast(boardId, { type: "board.cleared", boardId });
         return;

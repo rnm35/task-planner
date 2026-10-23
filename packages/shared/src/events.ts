@@ -8,6 +8,10 @@ import { taskSchema } from "./tasks";
  * (GET /api/v1/boards/:boardId/live). Each carries the resulting state, not a diff, so applying
  * one is idempotent and a client can apply them in any order by keeping the higher `version`.
  */
+/** Someone with the board open. */
+export const viewerSchema = z.object({ userId: idSchema, displayName: z.string() });
+export type Viewer = z.infer<typeof viewerSchema>;
+
 export const boardEventSchema = z.discriminatedUnion("type", [
   /** A task was created, edited or moved (or its column changed): its full current state. */
   z.object({ type: z.literal("task.upserted"), boardId: idSchema, task: taskSchema }),
@@ -22,6 +26,11 @@ export const boardEventSchema = z.discriminatedUnion("type", [
    * server's database listener reconnected).
    */
   z.object({ type: z.literal("resync"), boardId: idSchema }),
+  /**
+   * Everyone who has the board open right now (the receiver included), each once however many
+   * tabs they have, in the order they arrived. Sent whenever someone opens or leaves it.
+   */
+  z.object({ type: z.literal("presence"), boardId: idSchema, viewers: z.array(viewerSchema) }),
 ]);
 export type BoardEvent = z.infer<typeof boardEventSchema>;
 

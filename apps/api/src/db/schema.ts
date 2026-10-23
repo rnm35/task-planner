@@ -318,3 +318,30 @@ export type UserRow = typeof users.$inferSelect;
 export type WorkspaceRow = typeof workspaces.$inferSelect;
 export type BoardRow = typeof boards.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
+
+/*
+ * Who has a board open: one row per open live connection (a user with two tabs has two rows).
+ * Rows are written by whichever API instance holds the connection and read by all of them, so
+ * every instance sees the same viewers. `last_seen_at` is refreshed by the instance's heartbeat;
+ * rows that stop being refreshed (the instance crashed) are treated as gone and deleted.
+ */
+export const boardPresence = pgTable(
+  "board_presence",
+  {
+    connectionId: uuid("connection_id").primaryKey(),
+    boardId: uuid("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The API process holding the connection (random per process start). */
+    instanceId: uuid("instance_id").notNull(),
+    connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("board_presence_board_idx").on(t.boardId, t.lastSeenAt),
+    index("board_presence_instance_idx").on(t.instanceId),
+  ],
+);
