@@ -16,7 +16,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: { "/api": apiTarget },
+    // ws: true also proxies WebSocket upgrades (live board updates).
+    proxy: { "/api": { target: apiTarget, ws: true } },
   },
   test: {
     environment: "node",

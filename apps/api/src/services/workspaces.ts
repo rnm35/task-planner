@@ -14,6 +14,8 @@ import {
 import type { Db } from "../db/client";
 import { ConflictError, NotFoundError, UnauthenticatedError } from "../errors";
 import type { Actor } from "../http/actor";
+import { notifyChange } from "../realtime/changes";
+import { listBoardIds } from "../repositories/boards";
 import * as invitesRepo from "../repositories/invites";
 import * as workspacesRepo from "../repositories/workspaces";
 import { authorize, ensureAnOwnerRemains } from "./authz";
@@ -70,7 +72,13 @@ export class WorkspaceService {
 
   async delete(actor: Actor, workspaceId: string): Promise<void> {
     authorize(await this.membership(actor, workspaceId), "manage", "Workspace");
-    await workspacesRepo.deleteWorkspace(this.db, workspaceId);
+    await this.db.transaction(async (tx) => {
+      // Boards go with the workspace (cascade); tell anyone watching one.
+      for (const boardId of await listBoardIds(tx, workspaceId)) {
+        await notifyChange(tx, { kind: "board-deleted", boardId });
+      }
+      await workspacesRepo.deleteWorkspace(tx, workspaceId);
+    });
   }
 
   async listMembers(actor: Actor, workspaceId: string): Promise<Member[]> {
@@ -105,6 +113,8 @@ export class WorkspaceService {
       if (!target) throw new NotFoundError("Member");
       ensureAnOwnerRemains(await workspacesRepo.countOwners(tx, workspaceId), target.role, role);
       await workspacesRepo.setMemberRole(tx, workspaceId, userId, role);
+      // Their open board connections re-check access (realtime/hub.ts).
+      await notifyChange(tx, { kind: "access", workspaceId, userId });
       return toMemberDto({ ...target, role });
     });
   }
@@ -126,6 +136,8 @@ export class WorkspaceService {
       if (!target) throw new NotFoundError("Member");
       ensureAnOwnerRemains(await workspacesRepo.countOwners(tx, workspaceId), target.role, null);
       await workspacesRepo.deleteMember(tx, workspaceId, userId);
+      // Closes their open board connections in this workspace.
+      await notifyChange(tx, { kind: "access", workspaceId, userId });
     });
   }
 

@@ -1,3 +1,4 @@
+import { generateKeyBetween } from "fractional-indexing";
 import { TASK_STATUSES, type Task, type TaskPriority, type TaskStatus } from "@taskplanner/shared";
 
 export type PrioritySort = "board" | "high_to_low" | "low_to_high";
@@ -57,7 +58,30 @@ export function applyMove(
   }
   // Empty column, or an anchor that has vanished: append.
   if (index === -1) index = rest.length;
-  return [...rest.slice(0, index), { ...moving, status }, ...rest.slice(index)];
+  const position = optimisticPosition(rest, index, status) ?? moving.position;
+  return [...rest.slice(0, index), { ...moving, status, position }, ...rest.slice(index)];
+}
+
+/**
+ * A key between the moved task's new neighbours, like the server will choose. Without it the
+ * task would keep its old key, and anything that re-sorts the list by key before the server
+ * answers (a live update, see live.ts) would snap it back to where it was.
+ */
+function optimisticPosition(rest: readonly Task[], index: number, status: TaskStatus) {
+  const sameColumn = (task: Task | undefined) => task?.status === status;
+  const before = rest.slice(0, index).findLast(sameColumn)?.position ?? null;
+  const after = rest.slice(index).find(sameColumn)?.position ?? null;
+  try {
+    return generateKeyBetween(before, after);
+  } catch {
+    return null; // neighbours out of order in a stale cache; the refetch will settle it
+  }
+}
+
+/** Board order: by position key, then id (the API's ORDER BY), compared as plain strings. */
+export function compareBoardOrder(a: Task, b: Task): number {
+  if (a.position !== b.position) return a.position < b.position ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
 /** The task a dropped task now follows in its column (null when it is first). */

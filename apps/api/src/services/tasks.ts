@@ -11,6 +11,7 @@ import type { Actor } from "../http/actor";
 import { findBoardWithRole, lockBoard } from "../repositories/boards";
 import * as tasksRepo from "../repositories/tasks";
 import { findMembership } from "../repositories/workspaces";
+import { notifyChange } from "../realtime/changes";
 import { authorize } from "./authz";
 import { toTaskDto } from "./mappers";
 import { isColumnChange, planTaskUpdate, positionAfter, positionBetween } from "./task-rules";
@@ -73,6 +74,8 @@ export class TaskService {
         position: positionAfter(last),
         createdBy: actor.userId,
       });
+      // Delivered to live clients only if this transaction commits (see realtime/changes.ts).
+      await notifyChange(tx, { kind: "task", boardId, taskId: row.id });
       return toTaskDto(row);
     });
   }
@@ -102,6 +105,7 @@ export class TaskService {
         planTaskUpdate(current, patch, lastInTarget),
       );
       if (!row) throw staleTask();
+      await notifyChange(tx, { kind: "task", boardId: current.boardId, taskId });
       return toTaskDto(row);
     });
   }
@@ -146,12 +150,20 @@ export class TaskService {
         position: positionBetween(before, after),
       });
       if (!row) throw staleTask();
+      await notifyChange(tx, { kind: "task", boardId: current.boardId, taskId });
       return toTaskDto(row);
     });
   }
 
   async delete(actor: Actor, taskId: string): Promise<void> {
-    authorize(await tasksRepo.findTaskWithRole(this.db, taskId, actor.userId), "write", "Task");
-    await tasksRepo.deleteTask(this.db, taskId);
+    await this.db.transaction(async (tx) => {
+      const task = authorize(
+        await tasksRepo.findTaskWithRole(tx, taskId, actor.userId),
+        "write",
+        "Task",
+      );
+      await tasksRepo.deleteTask(tx, taskId);
+      await notifyChange(tx, { kind: "task", boardId: task.boardId, taskId });
+    });
   }
 }

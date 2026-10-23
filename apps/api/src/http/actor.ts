@@ -8,7 +8,11 @@ export interface Actor {
 }
 
 /** Works out who is calling, or returns null for an unauthenticated request (→ 401). */
-export type ActorResolver = (request: FastifyRequest, reply: FastifyReply) => Promise<Actor | null>;
+export type ActorResolver = (
+  request: FastifyRequest,
+  /** Absent when re-checking an open WebSocket, which can't set cookies any more. */
+  reply?: FastifyReply,
+) => Promise<Actor | null>;
 
 /**
  * Identifies the caller from the session cookie: Better Auth checks the cookie's signature, then
@@ -24,7 +28,7 @@ export function sessionResolver(auth: Auth): ActorResolver {
       returnHeaders: true,
     });
     const cookies = headers.getSetCookie();
-    if (cookies.length > 0) reply.header("set-cookie", cookies);
+    if (cookies.length > 0) reply?.header("set-cookie", cookies);
     if (!response) return null;
     // A demo account stops working at its expiry, even if cleanup hasn't deleted it yet.
     if (isExpiredDemo(response.user.demoExpiresAt)) return null;

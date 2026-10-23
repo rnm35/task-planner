@@ -21,6 +21,7 @@ describe("health probes", () => {
     const app = await buildApp({
       config,
       db: unreachable.db,
+      pool: unreachable.pool,
       auth: createAuth(unreachable.db, config, captureEmailSender()),
       resolveActor: async () => null,
     });

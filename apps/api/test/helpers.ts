@@ -65,6 +65,7 @@ export function setupIntegration(
       context.app = await buildApp({
         config,
         db: context.database.db,
+        pool: context.database.pool,
         auth: context.auth,
         ...(options.sessions ? {} : { resolveActor: testResolver }),
       });

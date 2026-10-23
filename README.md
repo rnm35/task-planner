@@ -31,6 +31,8 @@ production-grade, multi-user app. The original version is the first commit in th
 - **Boards**: create, rename, delete (deleting a board deletes its tasks), clear all tasks.
 - **Tasks**: create, edit, delete. Each has a title, description, status, priority
   (`low`/`medium`/`high`) and an optional due date. Edits send only the fields that changed.
+- **Live updates**: a board you have open shows other people's changes (new, edited, moved and
+  deleted tasks, renames) as they happen, across API instances, and reconnects by itself.
 - **Drag and drop** within and between columns, by mouse, touch or keyboard (Space to pick up,
   arrow keys to move, Space to drop), with screen-reader announcements.
 - **Conflict detection**: if someone else changed a task since you opened it, your save is
@@ -61,12 +63,13 @@ apps/api          Fastify API
   src/auth/         Better Auth configuration, Argon2id password hashing
   src/http/         routes: schema + status code only; error handler; CSRF check; session lookup
   src/services/     use cases: authorisation and business rules (pure rules unit-tested)
+  src/realtime/     change notifications (Postgres NOTIFY), listener, per-board rooms
   src/repositories/ SQL only (Drizzle); accept a db or a transaction
   src/db/           schema.ts, generated SQL migrations, migrate + seed scripts
 apps/web          React SPA; typed API client that validates responses with the shared schemas
 ```
 
-**Why a separate SPA and API, not Next.js?** Real-time collaboration (planned) runs over
+**Why a separate SPA and API, not Next.js?** Real-time collaboration runs over
 WebSockets, which needs long-lived connections. Serverless hosting handles those poorly. A
 static SPA plus a long-running API keeps that simple and lets each part be hosted where it fits.
 
@@ -141,6 +144,13 @@ tiers.
   The board updates optimistically while a move is in flight and rolls back if it is refused.
 - **Partial updates.** `PATCH /tasks/:id` changes only the fields sent. The original `PUT` wrote
   `NULL` into every field that was omitted.
+- **Real-time.** Each open board keeps a WebSocket (`/api/v1/boards/:id/live`). Services send a
+  Postgres `NOTIFY` inside the write's transaction; Postgres delivers it only if the transaction
+  commits, and every API instance `LISTEN`s, so events are never sent for rolled-back writes and
+  reach clients on any instance (both tested). Events carry the full new state and are applied
+  by `version`, so duplicates or echoes of your own change are harmless. The handshake needs a
+  session, our `Origin` (blocking cross-site WebSocket hijacking) and read access; open
+  connections are re-checked when the user's role changes, and every 30 s otherwise.
 - **Errors.** Every non-2xx response is `{ "error": { "code", "message", "details"? } }`.
   Validation details name the field (`body.title`). Unexpected errors are logged with the request
   ID and returned as a generic 500.
@@ -183,6 +193,11 @@ Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI
 | `PATCH`  | `/tasks/:taskId`                                   | Update some fields (`version` required)      |
 | `POST`   | `/tasks/:taskId/move`                              | Drag and drop `{ version, status, afterId }` |
 | `DELETE` | `/tasks/:taskId`                                   | Delete (204)                                 |
+
+Live updates: `GET /api/v1/boards/:boardId/live` (WebSocket). The server sends JSON events
+(`task.upserted`, `task.deleted`, `board.updated`, `board.deleted`, `board.cleared`, `resync`;
+schemas in `packages/shared/src/events.ts`) and closes with 4401 when the session ends or 4404
+when access to the board ends.
 
 Probes: `GET /healthz` (process up) and `GET /readyz` (database reachable, else 503).
 
@@ -245,12 +260,12 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 
 | Package           | Tests                                                       |
 | ----------------- | ----------------------------------------------------------- |
-| `packages/shared` | 64 unit (schemas, permissions, date helpers in 5 timezones) |
-| `apps/web`        | 28 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 62 unit + 286 integration against a real PostgreSQL         |
+| `packages/shared` | 66 unit (schemas, permissions, date helpers in 5 timezones) |
+| `apps/web`        | 34 unit (API client, sorting without mutation, form ↔ API)  |
+| `apps/api`        | 62 unit + 299 integration against a real PostgreSQL         |
 
-440 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 83 s, almost all of it in the API
+461 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 88 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -266,7 +281,9 @@ including two race conditions forced deterministically by holding row locks from
 connection. Abuse-limit tests switch the limits on and check the 429s, the per-account backoff
 schedule, a forged `X-Forwarded-For`, a trusted proxy, and five parallel reset requests sending
 one email. Task tests force two edits from the same version to race (one 200, one 409) and
-cover drag-and-drop moves, including two drops into the same gap at once. Demo tests cover isolation between visitors, the expiry, what a demo account may
+cover drag-and-drop moves, including two drops into the same gap at once. Live-update tests
+open real WebSocket connections: handshake checks, every event type, no event for a rolled-back
+transaction, delivery from a second API instance, and closing on lost access or session. Demo tests cover isolation between visitors, the expiry, what a demo account may
 not do, and that cleanup deletes only demo data. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
@@ -282,7 +299,7 @@ PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No real-time sync yet: other people's changes appear when the board is refetched.
+- No presence (who else is viewing), assignees, comments or activity log yet.
 - No CI, deployment, E2E tests or performance numbers yet.
-- The web bundle is 1,133 kB minified (342 kB gzip) with no code-splitting yet (`vite build`,
+- The web bundle is 1,143 kB minified (345 kB gzip) with no code-splitting yet (`vite build`,
   23 Oct 2026).

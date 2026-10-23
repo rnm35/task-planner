@@ -65,3 +65,18 @@ export async function renameBoard(db: DbOrTx, boardId: string, name: string) {
 export async function deleteBoard(db: DbOrTx, boardId: string): Promise<void> {
   await db.delete(boards).where(eq(boards.id, boardId));
 }
+
+/** A board by id, with no access check: only for server-internal use (the realtime listener). */
+export async function findBoard(db: DbOrTx, boardId: string) {
+  const [board] = await db.select().from(boards).where(eq(boards.id, boardId));
+  return board ?? null;
+}
+
+/** Ids of every board in a workspace (to announce their deletion with the workspace's). */
+export async function listBoardIds(db: DbOrTx, workspaceId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: boards.id })
+    .from(boards)
+    .where(eq(boards.workspaceId, workspaceId));
+  return rows.map((row) => row.id);
+}

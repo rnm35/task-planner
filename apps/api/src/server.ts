@@ -9,7 +9,7 @@ const config = loadConfig();
 const { db, pool } = createDatabase(config.DATABASE_URL);
 const auth = createAuth(db, config, emailSenderFromConfig(config));
 
-const app = await buildApp({ config, db, auth });
+const app = await buildApp({ config, db, pool, auth });
 
 // Graceful shutdown: stop accepting connections, let in-flight requests finish, then close the
 // database pool. Platforms send SIGTERM before killing a container.

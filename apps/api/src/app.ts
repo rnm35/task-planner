@@ -3,6 +3,7 @@ import type { IncomingMessage } from "node:http";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
+import websocket from "@fastify/websocket";
 import swagger from "@fastify/swagger";
 import scalar from "@scalar/fastify-api-reference";
 import Fastify, { LogController, type FastifyInstance, type FastifyServerOptions } from "fastify";
@@ -15,6 +16,7 @@ import {
 } from "fastify-type-provider-zod";
 import { trustedOrigins, type Auth, type AuthConfig } from "./auth";
 import type { Config } from "./config";
+import type { Pool } from "pg";
 import type { Db } from "./db/client";
 import { AppError } from "./errors";
 import { sessionResolver, type ActorResolver } from "./http/actor";
@@ -26,15 +28,31 @@ import { boardRoutes } from "./http/routes/boards";
 import { healthRoutes } from "./http/routes/health";
 import { meRoutes } from "./http/routes/me";
 import { taskRoutes } from "./http/routes/tasks";
+import { liveRoutes } from "./http/routes/live";
 import { workspaceRoutes } from "./http/routes/workspaces";
+import { BoardHub } from "./realtime/hub";
+import { ChangeListener } from "./realtime/listener";
 import { createServices } from "./services";
 
 export interface AppOptions {
   config: Pick<Config, "LOG_LEVEL" | "TRUST_PROXY" | "API_RATE_LIMIT_PER_MINUTE"> & AuthConfig;
   db: Db;
+  /** The pool `db` uses; the realtime listener holds one connection from it for LISTEN. */
+  pool: Pool;
   auth: Auth;
   /** Defaults to the session cookie. Tests may substitute their own way of naming the caller. */
   resolveActor?: ActorResolver;
+  realtime?: {
+    /** How often open board connections are pinged and re-checked. Default 30 s. */
+    revalidateIntervalMs?: number;
+  };
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** This instance's live board connections and the change listener feeding them. */
+    realtime: { hub: BoardHub; listener: ChangeListener };
+  }
 }
 
 const HEALTH_PATHS = new Set(["/healthz", "/readyz"]);
@@ -79,7 +97,7 @@ function loggerOptions(config: AppOptions["config"]): FastifyServerOptions["logg
  * Builds the Fastify app without starting it. Dependencies (database, auth) are passed in, so
  * tests build the same app against a test database.
  */
-export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
+export async function buildApp({ config, db, pool, auth, resolveActor, realtime }: AppOptions) {
   const app = Fastify({
     logger: loggerOptions(config),
     genReqId,
@@ -144,6 +162,15 @@ export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
   });
   await app.register(scalar, { routePrefix: "/api/docs" });
 
+  // Real-time board updates (see realtime/ and http/routes/live.ts). Clients never send
+  // anything large, so incoming messages are capped at 4 KiB.
+  await app.register(websocket, { options: { maxPayload: 4096 } });
+  const hub = new BoardHub();
+  const listener = new ChangeListener(pool, db, hub, app.log);
+  app.decorate("realtime", { hub, listener });
+  app.addHook("onReady", () => listener.start());
+  app.addHook("onClose", () => listener.stop());
+
   await app.register(healthRoutes, { db });
   await app.register(authRoutes, { auth, trustedOrigins: trustedOrigins(config) });
 
@@ -160,6 +187,13 @@ export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
       await api.register(workspaceRoutes, { services });
       await api.register(boardRoutes, { services });
       await api.register(taskRoutes, { services });
+      await api.register(liveRoutes, {
+        services,
+        hub,
+        resolveActor: resolveActor ?? sessionResolver(auth),
+        trustedOrigins: trustedOrigins(config),
+        revalidateIntervalMs: realtime?.revalidateIntervalMs ?? 30_000,
+      });
     },
     { prefix: "/api/v1" },
   );

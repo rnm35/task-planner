@@ -123,3 +123,9 @@ export async function deleteTasksForBoard(db: DbOrTx, boardId: string): Promise<
   const result = await db.delete(tasks).where(eq(tasks.boardId, boardId));
   return result.rowCount ?? 0;
 }
+
+/** A task by id, with no access check: only for server-internal use (the realtime listener). */
+export async function findTask(db: DbOrTx, taskId: string) {
+  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+  return task ?? null;
+}

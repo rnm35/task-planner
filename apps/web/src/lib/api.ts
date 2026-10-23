@@ -31,7 +31,7 @@ import type { z } from "zod";
  * and server fails loudly here instead of rendering `undefined` somewhere in the UI.
  */
 
-const BASE_URL: string = import.meta.env.VITE_API_URL || "/api/v1";
+export const BASE_URL: string = import.meta.env.VITE_API_URL || "/api/v1";
 
 export class ApiError extends Error {
   constructor(

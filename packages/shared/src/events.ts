@@ -1,0 +1,38 @@
+import { z } from "zod";
+import { boardSchema } from "./boards";
+import { idSchema } from "./common";
+import { taskSchema } from "./tasks";
+
+/*
+ * Real-time board events, sent by the server over the board's WebSocket
+ * (GET /api/v1/boards/:boardId/live). Each carries the resulting state, not a diff, so applying
+ * one is idempotent and a client can apply them in any order by keeping the higher `version`.
+ */
+export const boardEventSchema = z.discriminatedUnion("type", [
+  /** A task was created, edited or moved (or its column changed): its full current state. */
+  z.object({ type: z.literal("task.upserted"), boardId: idSchema, task: taskSchema }),
+  z.object({ type: z.literal("task.deleted"), boardId: idSchema, taskId: idSchema }),
+  z.object({ type: z.literal("board.updated"), boardId: idSchema, board: boardSchema }),
+  z.object({ type: z.literal("board.deleted"), boardId: idSchema }),
+  /** Every task on the board was deleted at once. */
+  z.object({ type: z.literal("board.cleared"), boardId: idSchema }),
+  /**
+   * Refetch the board. Sent right after the connection is set up (the client is subscribed from
+   * then on, so the refetch can't miss anything) and whenever events may have been missed (the
+   * server's database listener reconnected).
+   */
+  z.object({ type: z.literal("resync"), boardId: idSchema }),
+]);
+export type BoardEvent = z.infer<typeof boardEventSchema>;
+
+/**
+ * WebSocket close codes (4000-4999 are for applications). The client reconnects after
+ * GOING_AWAY or an abnormal close, but not after these: it refetches instead, and the normal
+ * 401/404 handling takes over.
+ */
+export const LIVE_CLOSE_CODES = {
+  /** The session ended (signed out, revoked, expired). */
+  UNAUTHENTICATED: 4401,
+  /** The board is gone, or the user no longer has access to it. */
+  NO_ACCESS: 4404,
+} as const;

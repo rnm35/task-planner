@@ -18,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ApiError, errorMessage } from "@/lib/api";
+import { useBoardLive, type LiveStatus } from "@/lib/live";
 import { useBoard, useBoardTasks, useWorkspaceRole } from "@/lib/queries";
 import { selectWorkspace } from "@/lib/workspace-selection";
 import { groupByStatus, sortByPriority, STATUS_LABELS, type PrioritySort } from "@/lib/tasks";
@@ -46,6 +47,8 @@ export default function BoardPage() {
     if (workspaceId) selectWorkspace(workspaceId);
   }, [workspaceId]);
   const tasks = useBoardTasks(boardId);
+  // Other people's changes to this board arrive over a WebSocket and update the cache.
+  const live = useBoardLive(board.isError ? "" : boardId);
   const [sorts, setSorts] = useState(DEFAULT_SORTS);
 
   if (board.isError) {
@@ -74,6 +77,7 @@ export default function BoardPage() {
       </AppHeader>
 
       <main className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6">
+        <LiveIndicator status={live} />
         <div className="flex items-center gap-3 uppercase">
           {TASK_STATUSES.map((status) => (
             <div key={status} className="flex flex-1 items-center justify-between space-x-2">
@@ -144,5 +148,27 @@ export default function BoardPage() {
         )}
       </main>
     </div>
+  );
+}
+
+const LIVE_LABELS: Record<LiveStatus, { text: string; dot: string }> = {
+  connecting: { text: "Connecting…", dot: "bg-muted-foreground" },
+  live: { text: "Live", dot: "bg-green-500" },
+  reconnecting: { text: "Reconnecting… changes by others may be delayed", dot: "bg-amber-500" },
+  offline: { text: "Not receiving live updates", dot: "bg-destructive" },
+};
+
+/** Whether other people's changes are arriving live. Announced politely to screen readers. */
+function LiveIndicator({ status }: { status: LiveStatus }) {
+  const { text, dot } = LIVE_LABELS[status];
+  return (
+    <p
+      role="status"
+      aria-live="polite"
+      className="flex items-center justify-end gap-2 text-xs text-muted-foreground"
+    >
+      <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />
+      {text}
+    </p>
   );
 }

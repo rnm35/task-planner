@@ -5,6 +5,7 @@ import type { Actor } from "../http/actor";
 import * as boardsRepo from "../repositories/boards";
 import { deleteTasksForBoard } from "../repositories/tasks";
 import { findMembership } from "../repositories/workspaces";
+import { notifyChange } from "../realtime/changes";
 import { authorize } from "./authz";
 import { toBoardDto } from "./mappers";
 
@@ -37,23 +38,36 @@ export class BoardService {
     return toBoardDto(board);
   }
 
+  // Writes run in a transaction with their change notification, which Postgres delivers to
+  // live clients only on commit (see realtime/changes.ts).
+
   async rename(actor: Actor, boardId: string, body: UpdateBoardBody): Promise<Board> {
     authorize(await this.findWithRole(actor, boardId), "write", "Board");
-    const row = await boardsRepo.renameBoard(this.db, boardId, body.name);
-    // Deleted between the check and the update.
-    if (!row) throw new NotFoundError("Board");
-    return toBoardDto(row);
+    return this.db.transaction(async (tx) => {
+      const row = await boardsRepo.renameBoard(tx, boardId, body.name);
+      // Deleted between the check and the update.
+      if (!row) throw new NotFoundError("Board");
+      await notifyChange(tx, { kind: "board", boardId });
+      return toBoardDto(row);
+    });
   }
 
   async delete(actor: Actor, boardId: string): Promise<void> {
     authorize(await this.findWithRole(actor, boardId), "write", "Board");
-    await boardsRepo.deleteBoard(this.db, boardId);
+    await this.db.transaction(async (tx) => {
+      await boardsRepo.deleteBoard(tx, boardId);
+      await notifyChange(tx, { kind: "board-deleted", boardId });
+    });
   }
 
   /** Deletes every task on the board and returns how many were removed. */
   async clear(actor: Actor, boardId: string): Promise<number> {
     authorize(await this.findWithRole(actor, boardId), "write", "Board");
-    return deleteTasksForBoard(this.db, boardId);
+    return this.db.transaction(async (tx) => {
+      const deleted = await deleteTasksForBoard(tx, boardId);
+      await notifyChange(tx, { kind: "board-cleared", boardId });
+      return deleted;
+    });
   }
 
   private findWithRole(actor: Actor, boardId: string) {

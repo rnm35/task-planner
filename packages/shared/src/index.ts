@@ -6,3 +6,4 @@ export * from "./tasks";
 export * from "./dates";
 export * from "./auth";
 export * from "./permissions";
+export * from "./events";

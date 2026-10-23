@@ -1,0 +1,147 @@
+import {
+  boardEventSchema,
+  LIVE_CLOSE_CODES,
+  type BoardEvent,
+  type Task,
+  type TaskList,
+} from "@taskplanner/shared";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { BASE_URL } from "./api";
+import { queryKeys } from "./queries";
+import { compareBoardOrder } from "./tasks";
+
+/*
+ * Live board updates. While a board is open, the page keeps a WebSocket to
+ * /api/v1/boards/:id/live and applies each event to the TanStack Query cache, so other people's
+ * changes appear without a refetch. Events carry full state, so applying one is idempotent; a
+ * task's `version` decides which copy is newer.
+ */
+
+/** The board's task list after an event (pure; the hook below writes it to the cache). */
+export function applyEventToTasks(tasks: readonly Task[], event: BoardEvent): Task[] {
+  switch (event.type) {
+    case "task.upserted": {
+      const current = tasks.find((task) => task.id === event.task.id);
+      // Already have this version or a newer one (e.g. our own change, applied from its response).
+      if (current && current.version >= event.task.version) return [...tasks];
+      return [...tasks.filter((task) => task.id !== event.task.id), event.task].sort(
+        compareBoardOrder,
+      );
+    }
+    case "task.deleted":
+      return tasks.filter((task) => task.id !== event.taskId);
+    case "board.cleared":
+      return [];
+    default:
+      return [...tasks];
+  }
+}
+
+function applyEvent(queryClient: QueryClient, event: BoardEvent): void {
+  const tasksKey = queryKeys.boardTasks(event.boardId);
+  switch (event.type) {
+    case "task.upserted":
+    case "task.deleted":
+    case "board.cleared":
+      queryClient.setQueryData<TaskList>(tasksKey, (data) =>
+        data ? { items: applyEventToTasks(data.items, event) } : data,
+      );
+      // The calendar shows tasks from every board; let it refetch if it's on screen.
+      void queryClient.invalidateQueries({ queryKey: ["tasks", "due"] });
+      return;
+    case "board.updated":
+      queryClient.setQueryData(queryKeys.board(event.boardId), event.board);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards(event.board.workspaceId) });
+      return;
+    case "board.deleted":
+      // The board query now 404s and the page says so; the sidebar drops the board.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(event.boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["boards"] });
+      return;
+    case "resync":
+      void queryClient.invalidateQueries({ queryKey: tasksKey });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(event.boardId) });
+      return;
+  }
+}
+
+/** ws(s)://<host>/api/v1/boards/:id/live, on whichever origin the API is served from. */
+function liveUrl(boardId: string): string {
+  const url = new URL(`${BASE_URL}/boards/${encodeURIComponent(boardId)}/live`, location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.toString();
+}
+
+export type LiveStatus = "connecting" | "live" | "reconnecting" | "offline";
+
+const MAX_RETRY_MS = 30_000;
+
+/**
+ * Keeps the board's live connection open while the component is mounted, and reports its state.
+ * After a dropped connection it reconnects with exponential backoff (1 s doubling to 30 s, with
+ * jitter so a server restart isn't met by every client at the same instant). The server sends a
+ * resync on every (re)connect, so changes made while disconnected are fetched then. It doesn't
+ * reconnect when the server says the session ended or access is gone: it refetches instead, and
+ * the usual 401/404 handling takes over.
+ */
+export function useBoardLive(boardId: string): LiveStatus {
+  const queryClient = useQueryClient();
+  // Keyed by board, so switching boards reads "connecting" until the new socket opens.
+  const [state, setState] = useState<{ boardId: string; status: LiveStatus }>({
+    boardId,
+    status: "connecting",
+  });
+
+  useEffect(() => {
+    if (!boardId) return;
+    let socket: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    let stopped = false;
+    const setStatus = (status: LiveStatus) => setState({ boardId, status });
+
+    const connect = () => {
+      socket = new WebSocket(liveUrl(boardId));
+      socket.onopen = () => {
+        attempts = 0;
+        setStatus("live");
+      };
+      socket.onmessage = (message: MessageEvent<string>) => {
+        let data: unknown;
+        try {
+          data = JSON.parse(message.data);
+        } catch {
+          return;
+        }
+        const event = boardEventSchema.safeParse(data);
+        if (event.success) applyEvent(queryClient, event.data);
+      };
+      socket.onclose = (event) => {
+        if (stopped) return;
+        if (
+          event.code === LIVE_CLOSE_CODES.UNAUTHENTICATED ||
+          event.code === LIVE_CLOSE_CODES.NO_ACCESS
+        ) {
+          setStatus("offline");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+          return;
+        }
+        setStatus("reconnecting");
+        const backoff = Math.min(MAX_RETRY_MS, 1000 * 2 ** attempts);
+        attempts += 1;
+        retryTimer = setTimeout(connect, backoff / 2 + Math.random() * (backoff / 2));
+      };
+    };
+
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(retryTimer);
+      socket?.close(1000);
+    };
+  }, [boardId, queryClient]);
+
+  return state.boardId === boardId ? state.status : "connecting";
+}

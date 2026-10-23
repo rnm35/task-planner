@@ -117,7 +117,7 @@ describe("behind a trusted proxy", () => {
       TRUST_PROXY: ["127.0.0.1"],
     });
     const auth = createAuth(ctx.database.db, config, captureEmailSender());
-    const app = await buildApp({ config, db: ctx.database.db, auth });
+    const app = await buildApp({ config, db: ctx.database.db, pool: ctx.database.pool, auth });
     try {
       const viaProxy = (client: string) =>
         app.inject({
