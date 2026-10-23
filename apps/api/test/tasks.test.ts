@@ -81,7 +81,10 @@ describe("tasks", () => {
         })
       ).json<Task>();
 
-      const res = await api.patch(`/api/v1/tasks/${task.id}`, { priority: "low" });
+      const res = await api.patch(`/api/v1/tasks/${task.id}`, {
+        version: task.version,
+        priority: "low",
+      });
       expect(res.statusCode).toBe(200);
       expect(res.json<Task>()).toMatchObject({
         title: "Original",
@@ -99,7 +102,10 @@ describe("tasks", () => {
       const task = (
         await api.post(`/api/v1/boards/${boardId}/tasks`, { title: "T", dueDate: "2024-05-15" })
       ).json<Task>();
-      const res = await api.patch(`/api/v1/tasks/${task.id}`, { dueDate: null });
+      const res = await api.patch(`/api/v1/tasks/${task.id}`, {
+        version: task.version,
+        dueDate: null,
+      });
       expect(res.json<Task>().dueDate).toBeNull();
     });
 
@@ -112,7 +118,9 @@ describe("tasks", () => {
         await api.post(`/api/v1/boards/${boardId}/tasks`, { title: "Finish me" })
       ).json<Task>();
 
-      const moved = (await api.patch(`/api/v1/tasks/${todo.id}`, { status: "done" })).json<Task>();
+      const moved = (
+        await api.patch(`/api/v1/tasks/${todo.id}`, { version: todo.version, status: "done" })
+      ).json<Task>();
       expect(moved.status).toBe("done");
       expect(moved.position > done.position).toBe(true);
 
@@ -124,13 +132,15 @@ describe("tasks", () => {
     });
 
     it.each([
-      [{}, "body"],
-      [{ status: "blocked" }, "body.status"],
-      [{ priority: "urgent" }, "body.priority"],
-      [{ title: "" }, "body.title"],
-      [{ dueDate: "2024-02-30" }, "body.dueDate"],
-      [{ dueDate: "2024-05-15T00:00:00+01:00" }, "body.dueDate"],
-      [{ boardId: "00000000-0000-4000-8000-000000000000" }, "body"],
+      [{ version: 1 }, "body"],
+      [{ title: "No version" }, "body.version"],
+      [{ version: 0, title: "T" }, "body.version"],
+      [{ version: 1, status: "blocked" }, "body.status"],
+      [{ version: 1, priority: "urgent" }, "body.priority"],
+      [{ version: 1, title: "" }, "body.title"],
+      [{ version: 1, dueDate: "2024-02-30" }, "body.dueDate"],
+      [{ version: 1, dueDate: "2024-05-15T00:00:00+01:00" }, "body.dueDate"],
+      [{ version: 1, boardId: "00000000-0000-4000-8000-000000000000" }, "body"],
     ])("rejects %j", async (payload, path) => {
       const { boardId, api } = await ownerWithBoard(ctx);
       const task = (await api.post(`/api/v1/boards/${boardId}/tasks`, { title: "T" })).json<Task>();

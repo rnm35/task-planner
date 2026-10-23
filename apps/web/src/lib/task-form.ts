@@ -48,8 +48,11 @@ export function toCreateBody(values: TaskFormValues): CreateTaskInput {
   return { ...values, dueDate: values.dueDate ? toIsoDate(values.dueDate) : null };
 }
 
-/** Only the changed fields become the PATCH body, so untouched fields are never overwritten. */
-export function toTaskPatch(changed: Partial<TaskFormValues>): UpdateTaskBody {
+/**
+ * Only the changed fields become the PATCH body, so untouched fields are never overwritten. The
+ * caller adds the task's `version`.
+ */
+export function toTaskPatch(changed: Partial<TaskFormValues>): Omit<UpdateTaskBody, "version"> {
   const { dueDate, ...rest } = changed;
   return dueDate === undefined ? rest : { ...rest, dueDate: dueDate ? toIsoDate(dueDate) : null };
 }

@@ -17,6 +17,7 @@ import {
   type CreateBoardBody,
   type CreateTaskInput,
   type DueDateRangeQuery,
+  type MoveTaskBody,
   type ErrorCode,
   type UpdateBoardBody,
   type UpdateTaskBody,
@@ -112,6 +113,8 @@ export const api = {
     request("POST", `/boards/${id(boardId)}/tasks`, taskSchema, body),
   updateTask: (taskId: string, patch: UpdateTaskBody) =>
     request("PATCH", `/tasks/${id(taskId)}`, taskSchema, patch),
+  moveTask: (taskId: string, body: MoveTaskBody) =>
+    request("POST", `/tasks/${id(taskId)}/move`, taskSchema, body),
   deleteTask: (taskId: string) => request("DELETE", `/tasks/${id(taskId)}`, null),
 
   createWorkspace: (name: string) =>

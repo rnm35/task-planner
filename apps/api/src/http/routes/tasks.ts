@@ -2,6 +2,7 @@ import {
   boardParamsSchema,
   createTaskBodySchema,
   dueDateRangeQuerySchema,
+  moveTaskBodySchema,
   taskListSchema,
   taskParamsSchema,
   taskSchema,
@@ -94,13 +95,32 @@ export const taskRoutes: FastifyPluginAsyncZod<{ services: Services }> = async (
         summary: "Update some fields of a task",
         description:
           "Only fields present in the body change. Send `dueDate: null` to clear the due date. " +
-          "Changing `status` moves the task to the end of the new column.",
+          "Changing `status` moves the task to the end of the new column. `version` must be the " +
+          "task's current version; if someone else changed it since, the update is refused (409).",
         params: taskParamsSchema,
         body: updateTaskBodySchema,
-        response: { 200: taskSchema, ...commonErrors, ...errors(403, 404) },
+        response: { 200: taskSchema, ...commonErrors, ...errors(403, 404, 409) },
       },
     },
     (request) => services.tasks.update(actorOf(request), request.params.taskId, request.body),
+  );
+
+  app.post(
+    "/tasks/:taskId/move",
+    {
+      schema: {
+        tags: ["Tasks"],
+        summary: "Move a task (drag and drop)",
+        description:
+          "Puts the task in column `status`, directly after task `afterId` (`null` = top of the " +
+          "column). Only this task changes. 409 if the task's `version` is stale or `afterId` " +
+          "is no longer in that column.",
+        params: taskParamsSchema,
+        body: moveTaskBodySchema,
+        response: { 200: taskSchema, ...commonErrors, ...errors(403, 404, 409) },
+      },
+    },
+    (request) => services.tasks.move(actorOf(request), request.params.taskId, request.body),
   );
 
   app.delete(

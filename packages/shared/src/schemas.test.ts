@@ -5,6 +5,7 @@ import {
   dueDateRangeQuerySchema,
   isoDateSchema,
   timestampSchema,
+  moveTaskBodySchema,
   updateTaskBodySchema,
 } from "./index";
 
@@ -62,16 +63,53 @@ describe("createTaskBodySchema", () => {
 
 describe("updateTaskBodySchema", () => {
   it("keeps only the keys that were sent", () => {
-    expect(updateTaskBodySchema.parse({ status: "done" })).toEqual({ status: "done" });
+    expect(updateTaskBodySchema.parse({ version: 2, status: "done" })).toEqual({
+      version: 2,
+      status: "done",
+    });
   });
 
   it("distinguishes clearing the due date from leaving it alone", () => {
-    expect(updateTaskBodySchema.parse({ dueDate: null })).toEqual({ dueDate: null });
-    expect("dueDate" in updateTaskBodySchema.parse({ title: "t" })).toBe(false);
+    expect(updateTaskBodySchema.parse({ version: 1, dueDate: null })).toEqual({
+      version: 1,
+      dueDate: null,
+    });
+    expect("dueDate" in updateTaskBodySchema.parse({ version: 1, title: "t" })).toBe(false);
   });
 
-  it("rejects an empty patch", () => {
+  it("requires the version the client saw", () => {
+    expect(updateTaskBodySchema.safeParse({ title: "t" }).success).toBe(false);
+    expect(updateTaskBodySchema.safeParse({ version: 0, title: "t" }).success).toBe(false);
+  });
+
+  it("rejects a patch with nothing to change", () => {
     expect(updateTaskBodySchema.safeParse({}).success).toBe(false);
+    expect(updateTaskBodySchema.safeParse({ version: 1 }).success).toBe(false);
+  });
+});
+
+describe("moveTaskBodySchema", () => {
+  it("takes a column, an anchor (or null for the top) and the version", () => {
+    const anchor = "00000000-0000-4000-8000-000000000001";
+    expect(moveTaskBodySchema.parse({ version: 1, status: "done", afterId: anchor })).toEqual({
+      version: 1,
+      status: "done",
+      afterId: anchor,
+    });
+    expect(
+      moveTaskBodySchema.safeParse({ version: 1, status: "done", afterId: null }).success,
+    ).toBe(true);
+  });
+
+  it("rejects a missing anchor, a bad id and unknown keys", () => {
+    expect(moveTaskBodySchema.safeParse({ version: 1, status: "done" }).success).toBe(false);
+    expect(moveTaskBodySchema.safeParse({ version: 1, status: "done", afterId: "x" }).success).toBe(
+      false,
+    );
+    expect(
+      moveTaskBodySchema.safeParse({ version: 1, status: "done", afterId: null, position: "a0" })
+        .success,
+    ).toBe(false);
   });
 });
 

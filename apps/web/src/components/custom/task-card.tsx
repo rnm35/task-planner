@@ -1,7 +1,7 @@
 import { fromIsoDate, type Task } from "@taskplanner/shared";
 import { format } from "date-fns";
 import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,8 +26,20 @@ const PRIORITY_BADGE: Record<Task["priority"], string> = {
   high: "bg-green-300 hover:bg-green-400",
 };
 
-/** A task in a column or the calendar list. Click to edit; the edit sends only changed fields. */
-export default function TaskCard({ task, readOnly = false }: { task: Task; readOnly?: boolean }) {
+/**
+ * A task in a column or the calendar list. Click to edit; the edit sends only changed fields.
+ * On a board, `dragHandle` is the drag-and-drop handle: a separate button next to the card, so
+ * clicking (or pressing Enter on) the card still opens it, and Space on the handle picks it up.
+ */
+export default function TaskCard({
+  task,
+  readOnly = false,
+  dragHandle,
+}: {
+  task: Task;
+  readOnly?: boolean;
+  dragHandle?: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const { update, remove } = useTaskMutations();
 
@@ -37,49 +49,56 @@ export default function TaskCard({ task, readOnly = false }: { task: Task; readO
       return;
     }
     update.mutate(
-      { taskId: task.id, patch: toTaskPatch(changed) },
+      // The version this form was opened with: if someone else saved in the meantime, the
+      // server refuses (409) rather than silently overwriting their change.
+      { taskId: task.id, patch: { version: task.version, ...toTaskPatch(changed) } },
       { onSuccess: () => setOpen(false) },
     );
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) update.reset();
-      }}
-    >
-      <DialogTrigger className="w-full">
-        <Card className="w-full cursor-pointer bg-secondary text-start">
-          <CardHeader>
-            <CardTitle className="capitalize">{task.title}</CardTitle>
-            <CardDescription className="flex items-center gap-2">
-              <Badge className={PRIORITY_BADGE[task.priority]}>{task.priority}</Badge>
-              {task.dueDate && <span>Due {format(fromIsoDate(task.dueDate), "d MMM yyyy")}</span>}
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-[425px]" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{task.title}</DialogTitle>
-        </DialogHeader>
-        {open && (
-          <TaskForm
-            defaultValues={taskToFormValues(task)}
-            submitLabel="UPDATE"
-            pending={update.isPending}
-            error={update.error}
-            onSubmit={save}
-            readOnly={readOnly}
-            secondaryAction={
-              <DeleteTaskButton task={task} onDeleted={() => setOpen(false)} remove={remove} />
-            }
-          />
-        )}
-      </DialogContent>
-    </Dialog>
+    <div className="relative">
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) update.reset();
+        }}
+      >
+        <DialogTrigger className="w-full">
+          <Card className="w-full cursor-pointer bg-secondary text-start">
+            <CardHeader>
+              <CardTitle className={dragHandle ? "pr-8 capitalize" : "capitalize"}>
+                {task.title}
+              </CardTitle>
+              <CardDescription className="flex items-center gap-2">
+                <Badge className={PRIORITY_BADGE[task.priority]}>{task.priority}</Badge>
+                {task.dueDate && <span>Due {format(fromIsoDate(task.dueDate), "d MMM yyyy")}</span>}
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </DialogTrigger>
+        <DialogContent className="sm:max-w-[425px]" aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>{task.title}</DialogTitle>
+          </DialogHeader>
+          {open && (
+            <TaskForm
+              defaultValues={taskToFormValues(task)}
+              submitLabel="UPDATE"
+              pending={update.isPending}
+              error={update.error}
+              onSubmit={save}
+              readOnly={readOnly}
+              secondaryAction={
+                <DeleteTaskButton task={task} onDeleted={() => setOpen(false)} remove={remove} />
+              }
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+      {dragHandle && <div className="absolute right-2 top-2">{dragHandle}</div>}
+    </div>
   );
 }
 

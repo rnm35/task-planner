@@ -5,13 +5,26 @@ import { generateKeyBetween } from "fractional-indexing";
  * Ordering: each task has a `position` key that sorts it within its (board, status) column.
  * Keys are fractional indexes (rocicorp/fractional-indexing): strings such that a key can always
  * be generated between any two others, so moving a task updates one row instead of
- * renumbering the column. For now tasks are only appended to the end of a column.
+ * renumbering the column. New tasks go to the end of their column; drag and drop places a task
+ * between two neighbours.
+ *
+ * Keys only grow when tasks are repeatedly dropped into the same gap (each such drop can add a
+ * character). That is harmless at Kanban scale; a periodic "rebalance" that rewrites a column's
+ * keys evenly would be the fix if it ever mattered.
  */
 
 /** Position for a task appended after `lastPosition` (null when the column is empty). */
 export function positionAfter(lastPosition: string | null): string {
   return generateKeyBetween(lastPosition, null);
 }
+
+/** Position strictly between two neighbours; null means "start" or "end" of the column. */
+export function positionBetween(before: string | null, after: string | null): string {
+  return generateKeyBetween(before, after);
+}
+
+/** The fields of a PATCH body (the version is checked separately). */
+export type TaskPatch = Omit<UpdateTaskBody, "version">;
 
 export interface TaskChanges {
   title?: string;
@@ -31,13 +44,13 @@ export interface TaskChanges {
  * - `lastPositionInTarget` is the last key in the target column; it is only used when the
  *   status changes (see `isColumnChange`, which callers use to decide whether to look it up).
  */
-export function isColumnChange(current: { status: TaskStatus }, patch: UpdateTaskBody): boolean {
+export function isColumnChange(current: { status: TaskStatus }, patch: TaskPatch): boolean {
   return patch.status !== undefined && patch.status !== current.status;
 }
 
 export function planTaskUpdate(
   current: { status: TaskStatus },
-  patch: UpdateTaskBody,
+  patch: TaskPatch,
   lastPositionInTarget: string | null,
 ): TaskChanges {
   const changes: TaskChanges = {};

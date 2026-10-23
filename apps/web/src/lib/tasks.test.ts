@@ -1,6 +1,6 @@
 import type { Task } from "@taskplanner/shared";
 import { describe, expect, it } from "vitest";
-import { groupByStatus, sortByPriority } from "./tasks";
+import { applyMove, groupByStatus, previousInColumn, sortByPriority } from "./tasks";
 
 function task(id: string, priority: Task["priority"], status: Task["status"] = "todo"): Task {
   return {
@@ -59,5 +59,52 @@ describe("groupByStatus", () => {
     expect(columns.todo.map((t) => t.id)).toEqual(["2"]);
     expect(columns.inprogress).toEqual([]);
     expect(columns.done.map((t) => t.id)).toEqual(["1", "3"]);
+  });
+});
+
+describe("applyMove (optimistic drag and drop)", () => {
+  // Board order: todo a, b, c; done x, y.
+  const board = Object.freeze([
+    task("a", "low"),
+    task("b", "low"),
+    task("c", "low"),
+    task("x", "low", "done"),
+    task("y", "low", "done"),
+  ]);
+  const columns = (tasks: Task[]) => {
+    const grouped = groupByStatus(tasks);
+    return { todo: grouped.todo.map((t) => t.id), done: grouped.done.map((t) => t.id) };
+  };
+
+  it("moves a task to the top of its column", () => {
+    expect(columns(applyMove(board, "c", "todo", null))).toEqual({
+      todo: ["c", "a", "b"],
+      done: ["x", "y"],
+    });
+  });
+
+  it("moves a task after another, within and across columns", () => {
+    expect(columns(applyMove(board, "a", "todo", "b")).todo).toEqual(["b", "a", "c"]);
+    const across = applyMove(board, "b", "done", "x");
+    expect(columns(across)).toEqual({ todo: ["a", "c"], done: ["x", "b", "y"] });
+    expect(across.find((t) => t.id === "b")?.status).toBe("done");
+  });
+
+  it("puts a task into an empty column", () => {
+    const moved = applyMove(board, "a", "inprogress", null);
+    expect(groupByStatus(moved).inprogress.map((t) => t.id)).toEqual(["a"]);
+  });
+
+  it("appends when the anchor has gone, and never mutates the input", () => {
+    expect(columns(applyMove(board, "a", "done", "gone")).done).toEqual(["x", "y", "a"]);
+    expect(board.map((t) => t.id)).toEqual(["a", "b", "c", "x", "y"]);
+  });
+});
+
+describe("previousInColumn", () => {
+  it("names the task before, or null at the top", () => {
+    expect(previousInColumn(["a", "b", "c"], "c")).toBe("b");
+    expect(previousInColumn(["a", "b", "c"], "a")).toBeNull();
+    expect(previousInColumn(["a"], "missing")).toBeNull();
   });
 });

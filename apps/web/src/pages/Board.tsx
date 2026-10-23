@@ -5,7 +5,7 @@ import { useParams } from "react-router";
 import AddTaskDialog from "@/components/custom/add-task-dialog";
 import AppHeader from "@/components/custom/app-header";
 import BoardActions from "@/components/custom/board-actions";
-import TaskCard from "@/components/custom/task-card";
+import BoardColumns from "@/components/custom/board-columns";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -64,6 +64,7 @@ export default function BoardPage() {
 
   const columns = groupByStatus(tasks.data ?? []);
   const total = tasks.data?.length ?? 0;
+  const sorted = TASK_STATUSES.some((status) => sorts[status] !== "board");
 
   return (
     <div className="flex flex-col">
@@ -113,15 +114,21 @@ export default function BoardPage() {
         {tasks.isError && <p className="text-destructive">{errorMessage(tasks.error)}</p>}
 
         {tasks.isSuccess && total > 0 && (
-          <div className="flex flex-1 gap-5 rounded-lg border border-dashed p-3 shadow-sm">
-            {TASK_STATUSES.map((status) => (
-              <div key={status} className="flex-1 space-y-3">
-                {sortByPriority(columns[status], sorts[status]).map((task) => (
-                  <TaskCard key={task.id} task={task} readOnly={!canWrite} />
-                ))}
-              </div>
-            ))}
-          </div>
+          <>
+            {canWrite && sorted && (
+              <p className="text-sm text-muted-foreground">
+                Drag and drop is off while a column is sorted by priority. Choose &ldquo;Board
+                order&rdquo; to rearrange tasks.
+              </p>
+            )}
+            <BoardColumns
+              boardId={boardId}
+              tasks={tasks.data}
+              canWrite={canWrite}
+              draggable={canWrite && !sorted}
+              renderColumn={(status, columnTasks) => sortByPriority(columnTasks, sorts[status])}
+            />
+          </>
         )}
 
         {tasks.isSuccess && total === 0 && (

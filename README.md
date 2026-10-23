@@ -31,6 +31,10 @@ production-grade, multi-user app. The original version is the first commit in th
 - **Boards**: create, rename, delete (deleting a board deletes its tasks), clear all tasks.
 - **Tasks**: create, edit, delete. Each has a title, description, status, priority
   (`low`/`medium`/`high`) and an optional due date. Edits send only the fields that changed.
+- **Drag and drop** within and between columns, by mouse, touch or keyboard (Space to pick up,
+  arrow keys to move, Space to drop), with screen-reader announcements.
+- **Conflict detection**: if someone else changed a task since you opened it, your save is
+  refused rather than silently overwriting their change.
 - **Columns** keep a stable order (new tasks go to the end). Each column can be sorted by priority
   (high→low, low→high, or board order).
 - **Calendar view**: every task due in the selected month, across all boards, filterable by status.
@@ -128,7 +132,13 @@ tiers.
   timezones from UTC−11 to UTC+14). Timestamps are ISO-8601 UTC.
 - **Ordering.** Tasks carry a fractional-index `position` key (`COLLATE "C"`, so it sorts byte-wise
   under any database locale), unique per `(board, status)`. Appends lock the board row, so
-  concurrent creates can't collide. Drag-and-drop reordering (planned) will update a single row.
+  concurrent creates can't collide. A drag-and-drop move names its new neighbour
+  ("after task X"); the server writes one key between the neighbours' keys, so a move updates
+  exactly one row.
+- **Optimistic locking.** Every task write carries the `version` the client saw. The UPDATE only
+  applies `WHERE version = <that>` (and bumps it), so of two edits from the same version exactly
+  one wins and the other gets **409** (tested by forcing the interleaving with a held row lock).
+  The board updates optimistically while a move is in flight and rolls back if it is refused.
 - **Partial updates.** `PATCH /tasks/:id` changes only the fields sent. The original `PUT` wrote
   `NULL` into every field that was omitted.
 - **Errors.** Every non-2xx response is `{ "error": { "code", "message", "details"? } }`.
@@ -147,31 +157,32 @@ requires a session cookie (401 otherwise).
 Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI JSON at
 `/api/docs/openapi.json`).
 
-| Method   | Path                                               | Description                               |
-| -------- | -------------------------------------------------- | ----------------------------------------- |
-| `GET`    | `/me`                                              | Current user and their workspaces + roles |
-| `POST`   | `/workspaces`                                      | Create a workspace (you become owner)     |
-| `PATCH`  | `/workspaces/:workspaceId`                         | Rename (owner)                            |
-| `DELETE` | `/workspaces/:workspaceId`                         | Delete with everything in it (owner)      |
-| `GET`    | `/workspaces/:workspaceId/members`                 | Members and roles                         |
-| `PATCH`  | `/workspaces/:workspaceId/members/:userId`         | Change a role (owner)                     |
-| `DELETE` | `/workspaces/:workspaceId/members/:userId`         | Remove (owner) or leave (yourself)        |
-| `GET`    | `/workspaces/:workspaceId/invites`                 | Pending invites (owner)                   |
-| `POST`   | `/workspaces/:workspaceId/invites`                 | Create an invite link (owner)             |
-| `DELETE` | `/workspaces/:workspaceId/invites/:inviteId`       | Revoke an invite (owner)                  |
-| `POST`   | `/invites/preview`, `/invites/accept`              | Inspect / accept a link `{ token }`       |
-| `GET`    | `/workspaces/:workspaceId/boards`                  | List boards                               |
-| `POST`   | `/workspaces/:workspaceId/boards`                  | Create a board `{ name }`                 |
-| `GET`    | `/workspaces/:workspaceId/tasks?dueFrom=…&dueTo=…` | Tasks due in a date range (calendar)      |
-| `GET`    | `/boards/:boardId`                                 | Get a board                               |
-| `PATCH`  | `/boards/:boardId`                                 | Rename `{ name }`                         |
-| `DELETE` | `/boards/:boardId`                                 | Delete board and its tasks (204)          |
-| `GET`    | `/boards/:boardId/tasks`                           | Tasks in column order                     |
-| `POST`   | `/boards/:boardId/tasks`                           | Create a task                             |
-| `DELETE` | `/boards/:boardId/tasks`                           | Clear the board → `{ deletedCount }`      |
-| `GET`    | `/tasks/:taskId`                                   | Get a task                                |
-| `PATCH`  | `/tasks/:taskId`                                   | Update some fields                        |
-| `DELETE` | `/tasks/:taskId`                                   | Delete (204)                              |
+| Method   | Path                                               | Description                                  |
+| -------- | -------------------------------------------------- | -------------------------------------------- |
+| `GET`    | `/me`                                              | Current user and their workspaces + roles    |
+| `POST`   | `/workspaces`                                      | Create a workspace (you become owner)        |
+| `PATCH`  | `/workspaces/:workspaceId`                         | Rename (owner)                               |
+| `DELETE` | `/workspaces/:workspaceId`                         | Delete with everything in it (owner)         |
+| `GET`    | `/workspaces/:workspaceId/members`                 | Members and roles                            |
+| `PATCH`  | `/workspaces/:workspaceId/members/:userId`         | Change a role (owner)                        |
+| `DELETE` | `/workspaces/:workspaceId/members/:userId`         | Remove (owner) or leave (yourself)           |
+| `GET`    | `/workspaces/:workspaceId/invites`                 | Pending invites (owner)                      |
+| `POST`   | `/workspaces/:workspaceId/invites`                 | Create an invite link (owner)                |
+| `DELETE` | `/workspaces/:workspaceId/invites/:inviteId`       | Revoke an invite (owner)                     |
+| `POST`   | `/invites/preview`, `/invites/accept`              | Inspect / accept a link `{ token }`          |
+| `GET`    | `/workspaces/:workspaceId/boards`                  | List boards                                  |
+| `POST`   | `/workspaces/:workspaceId/boards`                  | Create a board `{ name }`                    |
+| `GET`    | `/workspaces/:workspaceId/tasks?dueFrom=…&dueTo=…` | Tasks due in a date range (calendar)         |
+| `GET`    | `/boards/:boardId`                                 | Get a board                                  |
+| `PATCH`  | `/boards/:boardId`                                 | Rename `{ name }`                            |
+| `DELETE` | `/boards/:boardId`                                 | Delete board and its tasks (204)             |
+| `GET`    | `/boards/:boardId/tasks`                           | Tasks in column order                        |
+| `POST`   | `/boards/:boardId/tasks`                           | Create a task                                |
+| `DELETE` | `/boards/:boardId/tasks`                           | Clear the board → `{ deletedCount }`         |
+| `GET`    | `/tasks/:taskId`                                   | Get a task                                   |
+| `PATCH`  | `/tasks/:taskId`                                   | Update some fields (`version` required)      |
+| `POST`   | `/tasks/:taskId/move`                              | Drag and drop `{ version, status, afterId }` |
+| `DELETE` | `/tasks/:taskId`                                   | Delete (204)                                 |
 
 Probes: `GET /healthz` (process up) and `GET /readyz` (database reachable, else 503).
 
@@ -234,12 +245,12 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 
 | Package           | Tests                                                       |
 | ----------------- | ----------------------------------------------------------- |
-| `packages/shared` | 61 unit (schemas, permissions, date helpers in 5 timezones) |
-| `apps/web`        | 23 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 62 unit + 267 integration against a real PostgreSQL         |
+| `packages/shared` | 64 unit (schemas, permissions, date helpers in 5 timezones) |
+| `apps/web`        | 28 unit (API client, sorting without mutation, form ↔ API)  |
+| `apps/api`        | 62 unit + 286 integration against a real PostgreSQL         |
 
-413 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 76 s, almost all of it in the API
+440 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 83 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -254,7 +265,8 @@ tokens, and open-redirect checks. Workspace tests cover roles, the last-owner ru
 including two race conditions forced deterministically by holding row locks from a second
 connection. Abuse-limit tests switch the limits on and check the 429s, the per-account backoff
 schedule, a forged `X-Forwarded-For`, a trusted proxy, and five parallel reset requests sending
-one email. Demo tests cover isolation between visitors, the expiry, what a demo account may
+one email. Task tests force two edits from the same version to race (one 200, one 409) and
+cover drag-and-drop moves, including two drops into the same gap at once. Demo tests cover isolation between visitors, the expiry, what a demo account may
 not do, and that cleanup deletes only demo data. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
@@ -270,6 +282,7 @@ PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No drag-and-drop, real-time sync or conflict detection yet.
+- No real-time sync yet: other people's changes appear when the board is refetched.
 - No CI, deployment, E2E tests or performance numbers yet.
-- The web bundle is about 720 kB minified (223 kB gzip) with no code-splitting yet.
+- The web bundle is 1,133 kB minified (342 kB gzip) with no code-splitting yet (`vite build`,
+  23 Oct 2026).

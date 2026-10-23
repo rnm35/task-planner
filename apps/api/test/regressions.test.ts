@@ -73,7 +73,7 @@ describe("regression: a partial update nulled the fields that weren't sent", () 
       })
     ).json<Task>();
 
-    await api.patch(`/api/v1/tasks/${task.id}`, { status: "done" });
+    await api.patch(`/api/v1/tasks/${task.id}`, { version: task.version, status: "done" });
     const after = (await api.get(`/api/v1/tasks/${task.id}`)).json<Task>();
     expect(after).toMatchObject({
       title: "Keep title",

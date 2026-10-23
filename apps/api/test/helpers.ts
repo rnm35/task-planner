@@ -135,3 +135,20 @@ export async function ownerWithBoard(ctx: TestContext) {
   const board = response.json<{ id: string }>();
   return { userId, workspaceId, boardId: board.id, api: as(ctx, userId) };
 }
+
+/**
+ * Waits until `count` database sessions are blocked waiting for a lock (or fails after 10 s).
+ * Race tests hold a row lock from a separate connection, start the competing requests, wait here
+ * until they are all queued behind it, then release: the interleaving is forced, not hoped for.
+ */
+export async function waitForLockWaiters(ctx: TestContext, count: number) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const { rows } = await ctx.database.pool.query<{ waiting: number }>(
+      "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+    );
+    if ((rows[0]?.waiting ?? 0) >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`timed out waiting for ${count} lock waiters`);
+}

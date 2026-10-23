@@ -1,5 +1,5 @@
 import type { TaskStatus } from "@taskplanner/shared";
-import { and, asc, between, desc, eq, getTableColumns, sql } from "drizzle-orm";
+import { and, asc, between, desc, eq, getTableColumns, gt, ne, sql } from "drizzle-orm";
 import type { DbOrTx } from "../db/client";
 import { boards, memberships, tasks } from "../db/schema";
 import type { TaskChanges } from "../services/task-rules";
@@ -58,14 +58,61 @@ export async function insertTask(db: DbOrTx, values: typeof tasks.$inferInsert) 
   return task;
 }
 
-/** Applies only the given changes and bumps `version` (groundwork for optimistic locking). */
-export async function updateTask(db: DbOrTx, taskId: string, changes: TaskChanges) {
+/**
+ * Applies the given changes only if the task is still at `expectedVersion`, and bumps the
+ * version: a compare-and-set in one statement. If another transaction updated the row first,
+ * Postgres re-checks the WHERE clause against the new row once that transaction commits, the
+ * version no longer matches, and no row is returned (the caller answers 409). No lock is held
+ * between the client reading the task and writing it back.
+ */
+export async function updateTask(
+  db: DbOrTx,
+  taskId: string,
+  expectedVersion: number,
+  changes: TaskChanges,
+) {
   const [task] = await db
     .update(tasks)
     .set({ ...changes, version: sql`${tasks.version} + 1`, updatedAt: sql`now()` })
-    .where(eq(tasks.id, taskId))
+    .where(and(eq(tasks.id, taskId), eq(tasks.version, expectedVersion)))
     .returning();
   return task ?? null;
+}
+
+/** A task's column and position, if it is on `boardId` (used as a drop anchor). */
+export async function findTaskOnBoard(db: DbOrTx, taskId: string, boardId: string) {
+  const [row] = await db
+    .select({ id: tasks.id, status: tasks.status, position: tasks.position })
+    .from(tasks)
+    .where(and(eq(tasks.id, taskId), eq(tasks.boardId, boardId)));
+  return row ?? null;
+}
+
+/**
+ * The position of the task that follows `after` in a column (the first task when `after` is
+ * null), ignoring the task being moved. Null when nothing follows.
+ */
+export async function nextPositionInColumn(
+  db: DbOrTx,
+  boardId: string,
+  status: TaskStatus,
+  after: string | null,
+  movingTaskId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ position: tasks.position })
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.boardId, boardId),
+        eq(tasks.status, status),
+        ne(tasks.id, movingTaskId),
+        after === null ? undefined : gt(tasks.position, after),
+      ),
+    )
+    .orderBy(asc(tasks.position))
+    .limit(1);
+  return row?.position ?? null;
 }
 
 export async function deleteTask(db: DbOrTx, taskId: string): Promise<void> {

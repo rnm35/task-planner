@@ -150,7 +150,14 @@ const ENDPOINTS: Endpoint[] = [
     name: "update task",
     method: "PATCH",
     url: (f) => `/api/v1/tasks/${f.taskId}`,
-    body: { title: "Changed" },
+    body: { version: 1, title: "Changed" },
+    requires: "write",
+  },
+  {
+    name: "move task",
+    method: "POST",
+    url: (f) => `/api/v1/tasks/${f.taskId}/move`,
+    body: { version: 1, status: "done", afterId: null },
     requires: "write",
   },
   {
@@ -247,7 +254,12 @@ describe("cross-tenant writes leave data untouched", () => {
   it("an outsider's PATCH and DELETE change nothing", async () => {
     const { users, ids } = await fixture(ctx);
     const outsider = as(ctx, users.outsider);
-    await outsider.patch(`/api/v1/tasks/${ids.taskId}`, { title: "Hacked" });
+    await outsider.patch(`/api/v1/tasks/${ids.taskId}`, { version: 1, title: "Hacked" });
+    await outsider.post(`/api/v1/tasks/${ids.taskId}/move`, {
+      version: 1,
+      status: "done",
+      afterId: null,
+    });
     await outsider.delete(`/api/v1/tasks/${ids.taskId}`);
     await outsider.patch(`/api/v1/boards/${ids.boardId}`, { name: "Hacked" });
     await outsider.delete(`/api/v1/boards/${ids.boardId}/tasks`);

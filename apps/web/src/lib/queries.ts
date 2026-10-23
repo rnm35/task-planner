@@ -1,13 +1,17 @@
 import {
   roleCan,
   type DueDateRangeQuery,
+  type Task,
+  type TaskList,
+  type TaskStatus,
   type InviteRole,
   type WorkspaceAction,
   type WorkspaceRole,
 } from "@taskplanner/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import { applyMove } from "./tasks";
 import { getSelectedWorkspaceId, subscribeToWorkspaceSelection } from "./workspace-selection";
 
 /*
@@ -152,9 +156,47 @@ export function useTaskMutations() {
       mutationFn: (vars: { taskId: string; patch: Parameters<typeof api.updateTask>[1] }) =>
         api.updateTask(vars.taskId, vars.patch),
       onSuccess,
+      // 409: someone else saved first. Fetch their version, so reopening the task shows it.
+      onError: (error) => {
+        if (error instanceof ApiError && error.status === 409) void onSuccess();
+      },
     }),
     remove: useMutation({ mutationFn: api.deleteTask, onSuccess }),
   };
+}
+
+/**
+ * Drag and drop. The card moves in the cache at once (optimistic update); the server then
+ * confirms. If it refuses (e.g. 409: someone else changed the task or the column), the cache is
+ * rolled back. Either way the board is refetched afterwards, so it ends up showing the server's
+ * order and the task's new version.
+ */
+export function useMoveTask(boardId: string) {
+  const queryClient = useQueryClient();
+  const key = queryKeys.boardTasks(boardId);
+  return useMutation({
+    mutationFn: (vars: { task: Task; status: TaskStatus; afterId: string | null }) =>
+      api.moveTask(vars.task.id, {
+        version: vars.task.version,
+        status: vars.status,
+        afterId: vars.afterId,
+      }),
+    onMutate: async (vars) => {
+      // Stop an in-flight refetch from overwriting the optimistic order with the old one.
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<TaskList>(key);
+      if (previous) {
+        queryClient.setQueryData<TaskList>(key, {
+          items: applyMove(previous.items, vars.task.id, vars.status, vars.afterId),
+        });
+      }
+      return { previous };
+    },
+    onError: (_error, _vars, context) => {
+      if (context?.previous) queryClient.setQueryData(key, context.previous);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.allTasks }),
+  });
 }
 
 export function useBoardMutations(workspaceId: string | undefined) {

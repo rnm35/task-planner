@@ -40,12 +40,12 @@ describe("api client", () => {
     );
   });
 
-  it("sends a PATCH with only the changed fields", async () => {
+  it("sends a PATCH with the version and only the changed fields", async () => {
     const fetchMock = mockFetch(400, { error: { code: "VALIDATION_ERROR", message: "x" } });
-    await api.updateTask(BOARD.id, { status: "done" }).catch(() => undefined);
+    await api.updateTask(BOARD.id, { version: 3, status: "done" }).catch(() => undefined);
     expect(fetchMock.mock.calls[0]).toEqual([
       `/api/v1/tasks/${BOARD.id}`,
-      expect.objectContaining({ method: "PATCH", body: '{"status":"done"}' }),
+      expect.objectContaining({ method: "PATCH", body: '{"version":3,"status":"done"}' }),
     ]);
   });
 

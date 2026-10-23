@@ -8,7 +8,7 @@ import type {
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { invites, memberships } from "../src/db/schema";
-import { as, createUser, createWorkspace, setupIntegration } from "./helpers";
+import { as, createUser, createWorkspace, setupIntegration, waitForLockWaiters } from "./helpers";
 
 const ctx = setupIntegration();
 
@@ -141,7 +141,7 @@ describe("members and roles", () => {
       as(ctx, a).patch(`/api/v1/workspaces/${workspaceId}/members/${b}`, { role: "editor" }),
       as(ctx, b).patch(`/api/v1/workspaces/${workspaceId}/members/${a}`, { role: "editor" }),
     ]);
-    await waitForLockWaiters(2);
+    await waitForLockWaiters(ctx, 2);
     await blocker.query("commit");
     blocker.release();
     const results = await requests;
@@ -300,7 +300,7 @@ describe("invites", () => {
     const requests = Promise.all(
       users.map((u) => as(ctx, u).post("/api/v1/invites/accept", { token: tokenOf(created) })),
     );
-    await waitForLockWaiters(3);
+    await waitForLockWaiters(ctx, 3);
     await blocker.query("commit");
     blocker.release();
     const results = await requests;
@@ -372,19 +372,6 @@ async function createMembership(
   role: "owner" | "editor" | "viewer",
 ) {
   await ctx.database.db.insert(memberships).values({ workspaceId, userId, role });
-}
-
-/** Waits until `count` database sessions are blocked waiting for a lock (or fails after 10 s). */
-async function waitForLockWaiters(count: number) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const { rows } = await ctx.database.pool.query<{ waiting: number }>(
-      "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
-    );
-    if ((rows[0]?.waiting ?? 0) >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error(`timed out waiting for ${count} lock waiters`);
 }
 
 function membershipRows(workspaceId: string) {

@@ -50,22 +50,42 @@ export type CreateTaskInput = z.input<typeof createTaskBodySchema>;
 export type CreateTaskBody = z.output<typeof createTaskBodySchema>;
 
 /**
+ * The task's `version` as the client last saw it. Every write must send it; if someone else has
+ * changed the task since, the write is refused with 409 instead of silently overwriting their
+ * change (optimistic concurrency control).
+ */
+export const taskVersionSchema = z.number().int().positive();
+
+/**
  * PATCH semantics: only the keys present are changed. A missing key means "leave as is";
  * `dueDate: null` means "clear the due date". This replaces the original PUT, which wrote NULL
  * into every field the client didn't send.
  */
 export const updateTaskBodySchema = z
   .strictObject({
+    version: taskVersionSchema,
     title: taskTitleSchema.optional(),
     description: taskDescriptionSchema.optional(),
     status: taskStatusSchema.optional(),
     priority: taskPrioritySchema.optional(),
     dueDate: isoDateSchema.nullable().optional(),
   })
-  .refine((body) => Object.keys(body).length > 0, {
+  .refine((body) => Object.keys(body).some((key) => key !== "version"), {
     message: "At least one field must be provided",
   });
 export type UpdateTaskBody = z.infer<typeof updateTaskBodySchema>;
+
+/**
+ * Drag and drop: put the task in column `status`, directly after task `afterId` (null = at the
+ * top). Neighbours are named by id rather than by position key, so the server works out the key
+ * from the current state of the column, not from the client's possibly stale copy.
+ */
+export const moveTaskBodySchema = z.strictObject({
+  version: taskVersionSchema,
+  status: taskStatusSchema,
+  afterId: idSchema.nullable(),
+});
+export type MoveTaskBody = z.infer<typeof moveTaskBodySchema>;
 
 export const taskParamsSchema = z.object({ taskId: idSchema });
 

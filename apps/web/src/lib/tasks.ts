@@ -32,3 +32,36 @@ export const STATUS_LABELS: Record<TaskStatus, string> = {
   inprogress: "In progress",
   done: "Done",
 };
+
+/**
+ * The board's tasks after moving one, for the optimistic update while the server confirms the
+ * move: the task goes directly after `afterId`, or to the top of `status` when `afterId` is null.
+ * Columns are read in array order (see groupByStatus), so only the array order matters here;
+ * the server assigns the real position key.
+ */
+export function applyMove(
+  tasks: readonly Task[],
+  taskId: string,
+  status: TaskStatus,
+  afterId: string | null,
+): Task[] {
+  const moving = tasks.find((task) => task.id === taskId);
+  if (!moving) return [...tasks];
+  const rest = tasks.filter((task) => task.id !== taskId);
+  let index: number;
+  if (afterId === null) {
+    index = rest.findIndex((task) => task.status === status); // before the column's first task
+  } else {
+    const anchor = rest.findIndex((task) => task.id === afterId);
+    index = anchor === -1 ? -1 : anchor + 1;
+  }
+  // Empty column, or an anchor that has vanished: append.
+  if (index === -1) index = rest.length;
+  return [...rest.slice(0, index), { ...moving, status }, ...rest.slice(index)];
+}
+
+/** The task a dropped task now follows in its column (null when it is first). */
+export function previousInColumn(columnIds: readonly string[], taskId: string): string | null {
+  const index = columnIds.indexOf(taskId);
+  return index > 0 ? (columnIds[index - 1] ?? null) : null;
+}
