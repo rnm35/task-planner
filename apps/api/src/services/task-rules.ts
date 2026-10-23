@@ -32,6 +32,7 @@ export interface TaskChanges {
   status?: TaskStatus;
   priority?: TaskPriority;
   dueDate?: string | null;
+  assigneeId?: string | null;
   position?: string;
 }
 
@@ -58,6 +59,7 @@ export function planTaskUpdate(
   if (patch.description !== undefined) changes.description = patch.description;
   if (patch.priority !== undefined) changes.priority = patch.priority;
   if (patch.dueDate !== undefined) changes.dueDate = patch.dueDate;
+  if (patch.assigneeId !== undefined) changes.assigneeId = patch.assigneeId;
   if (isColumnChange(current, patch)) {
     changes.status = patch.status;
     changes.position = positionAfter(lastPositionInTarget);

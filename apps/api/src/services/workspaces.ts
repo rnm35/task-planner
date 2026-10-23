@@ -17,6 +17,7 @@ import type { Actor } from "../http/actor";
 import { notifyChange } from "../realtime/changes";
 import { listBoardIds } from "../repositories/boards";
 import * as invitesRepo from "../repositories/invites";
+import { clearAssignments } from "../repositories/tasks";
 import * as workspacesRepo from "../repositories/workspaces";
 import { authorize, ensureAnOwnerRemains } from "./authz";
 import { generateInviteToken, hashInviteToken, inviteUrl } from "./invite-tokens";
@@ -136,6 +137,10 @@ export class WorkspaceService {
       if (!target) throw new NotFoundError("Member");
       ensureAnOwnerRemains(await workspacesRepo.countOwners(tx, workspaceId), target.role, null);
       await workspacesRepo.deleteMember(tx, workspaceId, userId);
+      // Nobody outside the workspace can be responsible for its tasks.
+      for (const task of await clearAssignments(tx, workspaceId, userId)) {
+        await notifyChange(tx, { kind: "task", boardId: task.boardId, taskId: task.id });
+      }
       // Closes their open board connections in this workspace.
       await notifyChange(tx, { kind: "access", workspaceId, userId });
     });

@@ -51,6 +51,17 @@ describe("createTaskBodySchema", () => {
       status: "todo",
       priority: "medium",
       dueDate: null,
+      assigneeId: null,
+    });
+  });
+
+  it("takes an assignee id, or null, and rejects anything else", () => {
+    const id = "00000000-0000-4000-8000-00000000000a";
+    expect(createTaskBodySchema.parse({ title: "T", assigneeId: id }).assigneeId).toBe(id);
+    expect(createTaskBodySchema.safeParse({ title: "T", assigneeId: "ada" }).success).toBe(false);
+    expect(updateTaskBodySchema.parse({ version: 1, assigneeId: null })).toEqual({
+      version: 1,
+      assigneeId: null,
     });
   });
 

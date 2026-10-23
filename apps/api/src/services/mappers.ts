@@ -27,6 +27,7 @@ export function toTaskDto(row: TaskRow): Task {
     dueDate: row.dueDate,
     position: row.position,
     version: row.version,
+    assigneeId: row.assigneeId,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

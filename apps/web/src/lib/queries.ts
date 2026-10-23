@@ -61,12 +61,22 @@ export function useWorkspaceRole(workspaceId: string | undefined): WorkspaceRole
   return me.data?.workspaces.find((w) => w.id === workspaceId)?.role;
 }
 
-export function useMembers(workspaceId: string) {
+export function useMembers(workspaceId: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.members(workspaceId),
     queryFn: () => api.listMembers(workspaceId),
     select: (data) => data.items,
+    enabled: enabled && Boolean(workspaceId),
   });
+}
+
+/**
+ * Members of the workspace being viewed (a board page selects its board's workspace): the
+ * people a task can be assigned to, and where assignee names come from.
+ */
+export function useWorkspaceMembers() {
+  const workspaceId = useCurrentWorkspace().workspace?.id ?? "";
+  return useMembers(workspaceId).data ?? [];
 }
 
 export function useInvites(workspaceId: string, enabled: boolean) {

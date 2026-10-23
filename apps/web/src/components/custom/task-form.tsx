@@ -25,7 +25,11 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/api";
 import { taskFormSchema, type TaskFormValues } from "@/lib/task-form";
+import { useWorkspaceMembers } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+
+/** Radix Select can't hold an empty value, so "nobody" needs a stand-in. */
+const UNASSIGNED = "unassigned";
 
 /** One form for creating and editing tasks (values and conversions live in lib/task-form). */
 export default function TaskForm({
@@ -49,6 +53,7 @@ export default function TaskForm({
 }) {
   const form = useForm<TaskFormValues>({ resolver: zodResolver(taskFormSchema), defaultValues });
   const [pickerOpen, setPickerOpen] = useState(false);
+  const members = useWorkspaceMembers();
 
   const handleSubmit = form.handleSubmit((values) => {
     const dirty = form.formState.dirtyFields;
@@ -128,6 +133,38 @@ export default function TaskForm({
                     <SelectItem value="low">Low</SelectItem>
                     <SelectItem value="medium">Medium</SelectItem>
                     <SelectItem value="high">High</SelectItem>
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="assigneeId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Assignee</FormLabel>
+                <Select
+                  onValueChange={(value) => field.onChange(value === UNASSIGNED ? null : value)}
+                  value={field.value ?? UNASSIGNED}
+                >
+                  <FormControl>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Unassigned" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value={UNASSIGNED}>Unassigned</SelectItem>
+                    {members.map((member) => (
+                      <SelectItem key={member.userId} value={member.userId}>
+                        {member.displayName}
+                      </SelectItem>
+                    ))}
+                    {/* Assigned to someone no longer in the list (it may be refetching). */}
+                    {field.value && !members.some((m) => m.userId === field.value) && (
+                      <SelectItem value={field.value}>Former member</SelectItem>
+                    )}
                   </SelectContent>
                 </Select>
                 <FormMessage />

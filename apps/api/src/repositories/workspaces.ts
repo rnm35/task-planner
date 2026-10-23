@@ -40,6 +40,26 @@ export async function findMembership(db: DbOrTx, workspaceId: string, userId: st
   return membership ?? null;
 }
 
+/**
+ * Whether `userId` is a member of the workspace, taking a shared lock on their membership row
+ * until the transaction ends. Used when assigning a task: a concurrent removal of that member
+ * has to wait for the assignment to commit (and then clears it), or the assignment sees the
+ * membership already gone. Without the lock, an assignment could slip in just after the
+ * removal cleared assignments and leave a task assigned to a non-member.
+ */
+export async function lockMembershipForAssignment(
+  tx: Tx,
+  workspaceId: string,
+  userId: string,
+): Promise<boolean> {
+  const rows = await tx
+    .select({ role: memberships.role })
+    .from(memberships)
+    .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, userId)))
+    .for("share");
+  return rows.length > 0;
+}
+
 /** The workspace every new account starts with. */
 export function createPersonalWorkspace(db: Db, userId: string, ownerName: string) {
   return createWorkspaceWithOwner(db, userId, `${ownerName.trim().slice(0, 85)}'s workspace`);

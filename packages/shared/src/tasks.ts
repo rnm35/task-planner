@@ -27,6 +27,8 @@ export const taskSchema = z
     position: z.string(),
     /** Incremented on every update; used for optimistic concurrency control. */
     version: z.number().int().positive(),
+    /** The member responsible for the task, or null. Names come from the workspace's members. */
+    assigneeId: idSchema.nullable(),
     createdBy: idSchema.nullable(),
     createdAt: timestampSchema,
     updatedAt: timestampSchema,
@@ -43,6 +45,7 @@ export const createTaskBodySchema = z.strictObject({
   status: taskStatusSchema.default("todo"),
   priority: taskPrioritySchema.default("medium"),
   dueDate: isoDateSchema.nullable().default(null),
+  assigneeId: idSchema.nullable().default(null),
 });
 /** What a client sends (fields with defaults are optional). */
 export type CreateTaskInput = z.input<typeof createTaskBodySchema>;
@@ -69,6 +72,8 @@ export const updateTaskBodySchema = z
     status: taskStatusSchema.optional(),
     priority: taskPrioritySchema.optional(),
     dueDate: isoDateSchema.nullable().optional(),
+    /** A member's user id to assign, or null to unassign. */
+    assigneeId: idSchema.nullable().optional(),
   })
   .refine((body) => Object.keys(body).some((key) => key !== "version"), {
     message: "At least one field must be provided",

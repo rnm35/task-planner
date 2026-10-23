@@ -1,5 +1,5 @@
 import type { TaskStatus } from "@taskplanner/shared";
-import { and, asc, between, desc, eq, getTableColumns, gt, ne, sql } from "drizzle-orm";
+import { and, asc, between, desc, eq, getTableColumns, gt, inArray, ne, sql } from "drizzle-orm";
 import type { DbOrTx } from "../db/client";
 import { boards, memberships, tasks } from "../db/schema";
 import type { TaskChanges } from "../services/task-rules";
@@ -26,7 +26,7 @@ export function listTasksDueInWorkspace(db: DbOrTx, workspaceId: string, from: s
 /** A task plus the caller's role in the workspace that owns its board; null if not a member. */
 export async function findTaskWithRole(db: DbOrTx, taskId: string, userId: string) {
   const [row] = await db
-    .select({ ...getTableColumns(tasks), role: memberships.role })
+    .select({ ...getTableColumns(tasks), workspaceId: boards.workspaceId, role: memberships.role })
     .from(tasks)
     .innerJoin(boards, eq(boards.id, tasks.boardId))
     .innerJoin(
@@ -128,4 +128,24 @@ export async function deleteTasksForBoard(db: DbOrTx, boardId: string): Promise<
 export async function findTask(db: DbOrTx, taskId: string) {
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
   return task ?? null;
+}
+
+/**
+ * Unassigns a member from every task in a workspace (they were removed from it). Bumps each
+ * task's version, since its content changed, and returns the tasks so they can be announced.
+ */
+export async function clearAssignments(db: DbOrTx, workspaceId: string, userId: string) {
+  return db
+    .update(tasks)
+    .set({ assigneeId: null, version: sql`${tasks.version} + 1`, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(tasks.assigneeId, userId),
+        inArray(
+          tasks.boardId,
+          db.select({ id: boards.id }).from(boards).where(eq(boards.workspaceId, workspaceId)),
+        ),
+      ),
+    )
+    .returning({ id: tasks.id, boardId: tasks.boardId });
 }

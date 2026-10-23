@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { taskToFormValues, toCreateBody, toTaskPatch } from "./task-form";
+import { EMPTY_TASK, taskToFormValues, toCreateBody, toTaskPatch } from "./task-form";
 
 // Node re-reads TZ when it changes, so each case really runs in that timezone.
 afterEach(() => {
@@ -18,6 +18,7 @@ describe("task form ↔ API conversion", () => {
         status: "todo",
         priority: "low",
         dueDate: picked,
+        assigneeId: null,
       });
       expect(body.dueDate).toBe("2024-05-15");
     },
@@ -35,6 +36,7 @@ describe("task form ↔ API conversion", () => {
       dueDate: "2024-12-31",
       position: "a0",
       version: 1,
+      assigneeId: null,
       createdBy: null,
       createdAt: "2024-01-01T00:00:00.000Z",
       updatedAt: "2024-01-01T00:00:00.000Z",
@@ -46,5 +48,20 @@ describe("task form ↔ API conversion", () => {
     expect(toTaskPatch({ status: "done" })).toEqual({ status: "done" });
     expect(toTaskPatch({ dueDate: null })).toEqual({ dueDate: null });
     expect(toTaskPatch({})).toEqual({});
+  });
+});
+
+describe("assignee in the form", () => {
+  const ADA = "00000000-0000-4000-8000-00000000000a";
+
+  it("starts unassigned and carries the assignee both ways", () => {
+    expect(toCreateBody({ ...EMPTY_TASK, title: "T" }).assigneeId).toBeNull();
+    expect(toCreateBody({ ...EMPTY_TASK, title: "T", assigneeId: ADA }).assigneeId).toBe(ADA);
+  });
+
+  it("sends assigning and unassigning as a change, and nothing when untouched", () => {
+    expect(toTaskPatch({ assigneeId: ADA })).toEqual({ assigneeId: ADA });
+    expect(toTaskPatch({ assigneeId: null })).toEqual({ assigneeId: null });
+    expect(toTaskPatch({ title: "x" })).toEqual({ title: "x" });
   });
 });

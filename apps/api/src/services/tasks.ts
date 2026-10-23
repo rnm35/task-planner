@@ -5,16 +5,29 @@ import type {
   Task,
   UpdateTaskBody,
 } from "@taskplanner/shared";
-import type { Db } from "../db/client";
+import type { Db, Tx } from "../db/client";
 import { AppError, ConflictError } from "../errors";
 import type { Actor } from "../http/actor";
 import { findBoardWithRole, lockBoard } from "../repositories/boards";
 import * as tasksRepo from "../repositories/tasks";
-import { findMembership } from "../repositories/workspaces";
+import { findMembership, lockMembershipForAssignment } from "../repositories/workspaces";
 import { notifyChange } from "../realtime/changes";
 import { authorize } from "./authz";
 import { toTaskDto } from "./mappers";
 import { isColumnChange, planTaskUpdate, positionAfter, positionBetween } from "./task-rules";
+
+/**
+ * An assignee must be a member of the task's workspace (checked under a lock; see
+ * lockMembershipForAssignment). Null means "unassigned" and always passes.
+ */
+async function ensureAssignable(tx: Tx, workspaceId: string, assigneeId: string | null) {
+  if (assigneeId === null) return;
+  if (!(await lockMembershipForAssignment(tx, workspaceId, assigneeId))) {
+    throw new AppError(400, "VALIDATION_ERROR", "The assignee must be a member of this workspace", [
+      { path: "body.assigneeId", message: "Not a member of this workspace" },
+    ]);
+  }
+}
 
 /** Someone else changed (or deleted) the task since the client read it. */
 function staleTask(): ConflictError {
@@ -62,7 +75,8 @@ export class TaskService {
   async create(actor: Actor, boardId: string, body: CreateTaskBody): Promise<Task> {
     return this.db.transaction(async (tx) => {
       const board = await findBoardWithRole(tx, boardId, actor.userId, { forUpdate: true });
-      authorize(board, "write", "Board");
+      const { workspaceId } = authorize(board, "write", "Board");
+      await ensureAssignable(tx, workspaceId, body.assigneeId);
       const last = await tasksRepo.lastPositionInColumn(tx, boardId, body.status);
       const row = await tasksRepo.insertTask(tx, {
         boardId,
@@ -71,6 +85,7 @@ export class TaskService {
         status: body.status,
         priority: body.priority,
         dueDate: body.dueDate,
+        assigneeId: body.assigneeId,
         position: positionAfter(last),
         createdBy: actor.userId,
       });
@@ -93,6 +108,9 @@ export class TaskService {
       );
       // Fail fast; the conditional UPDATE below is what makes it safe under concurrency.
       if (current.version !== patch.version) throw staleTask();
+      if (patch.assigneeId !== undefined) {
+        await ensureAssignable(tx, current.workspaceId, patch.assigneeId);
+      }
       let lastInTarget: string | null = null;
       if (isColumnChange(current, patch) && patch.status) {
         await lockBoard(tx, current.boardId);

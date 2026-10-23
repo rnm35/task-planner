@@ -16,6 +16,7 @@ function task(id: string, position: string, version = 1, status: Task["status"] 
     dueDate: null,
     position,
     version,
+    assigneeId: null,
     createdBy: null,
     createdAt: "2024-01-01T00:00:00.000Z",
     updatedAt: "2024-01-01T00:00:00.000Z",

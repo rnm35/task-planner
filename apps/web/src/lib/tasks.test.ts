@@ -13,6 +13,7 @@ function task(id: string, priority: Task["priority"], status: Task["status"] = "
     dueDate: null,
     position: id,
     version: 1,
+    assigneeId: null,
     createdBy: null,
     createdAt: "2024-01-01T00:00:00.000Z",
     updatedAt: "2024-01-01T00:00:00.000Z",

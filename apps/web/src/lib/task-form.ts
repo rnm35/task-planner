@@ -1,5 +1,6 @@
 import {
   fromIsoDate,
+  idSchema,
   taskDescriptionSchema,
   taskPrioritySchema,
   taskStatusSchema,
@@ -23,6 +24,7 @@ export const taskFormSchema = z.object({
   status: taskStatusSchema,
   priority: taskPrioritySchema,
   dueDate: z.date().nullable(),
+  assigneeId: idSchema.nullable(),
 });
 export type TaskFormValues = z.infer<typeof taskFormSchema>;
 
@@ -32,6 +34,7 @@ export const EMPTY_TASK: TaskFormValues = {
   status: "todo",
   priority: "medium",
   dueDate: null,
+  assigneeId: null,
 };
 
 export function taskToFormValues(task: Task): TaskFormValues {
@@ -41,6 +44,7 @@ export function taskToFormValues(task: Task): TaskFormValues {
     status: task.status,
     priority: task.priority,
     dueDate: task.dueDate ? fromIsoDate(task.dueDate) : null,
+    assigneeId: task.assigneeId,
   };
 }
 

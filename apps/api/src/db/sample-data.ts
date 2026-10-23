@@ -214,6 +214,8 @@ export async function insertSampleBoards(
         rows.push({
           ...task,
           dueDate: addDays(task.dueDate, shift),
+          // Work in progress belongs to someone; the sample shows assignment that way.
+          assigneeId: task.status === "inprogress" ? target.userId : null,
           boardId: board.id,
           position,
           createdBy: target.userId,

@@ -226,3 +226,18 @@ describe("expiry and cleanup", () => {
     ).toEqual([]);
   });
 });
+
+describe("sample data", () => {
+  it("assigns the in-progress sample tasks to the visitor", async () => {
+    const { cookie } = await startDemo();
+    const { user } = (await me(cookie)).json<MeResponse>();
+    const [board] = await boardsOf(cookie);
+    const items = (await get(`/api/v1/boards/${board?.id}/tasks`, cookie)).json<{
+      items: Task[];
+    }>().items;
+    for (const task of items) {
+      expect(task.assigneeId).toBe(task.status === "inprogress" ? user.id : null);
+    }
+    expect(items.some((task) => task.assigneeId === user.id)).toBe(true);
+  });
+});

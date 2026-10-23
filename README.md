@@ -34,6 +34,7 @@ production-grade, multi-user app. The original version is the first commit in th
 - **Live updates**: a board you have open shows other people's changes (new, edited, moved and
   deleted tasks, renames) as they happen, across API instances, and reconnects by itself.
 - **Presence**: see who else has the board open.
+- **Assignees**: give a task to one member of the workspace; their initials show on the card.
 - **Drag and drop** within and between columns, by mouse, touch or keyboard (Space to pick up,
   arrow keys to move, Space to drop), with screen-reader announcements.
 - **Conflict detection**: if someone else changed a task since you opened it, your save is
@@ -156,6 +157,11 @@ tiers.
   `NOTIFY` path, so every API instance shows the same viewers. Each instance refreshes its rows
   on a heartbeat; rows nobody refreshes (a crashed instance) stop counting after a minute and
   are deleted.
+- **Assignees.** One per task, and only a current member of the task's workspace (checked in the
+  service, since a foreign key can't say "member of this workspace"). Removing a member clears
+  their assignments in that workspace in the same transaction. The membership check takes a
+  shared row lock, so an assignment racing that member's removal either finishes first and is
+  cleared, or sees them gone (tested by forcing the interleaving).
 - **Errors.** Every non-2xx response is `{ "error": { "code", "message", "details"? } }`.
   Validation details name the field (`body.title`). Unexpected errors are logged with the request
   ID and returned as a generic 500.
@@ -266,12 +272,12 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 
 | Package           | Tests                                                       |
 | ----------------- | ----------------------------------------------------------- |
-| `packages/shared` | 66 unit (schemas, permissions, date helpers in 5 timezones) |
-| `apps/web`        | 36 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 62 unit + 306 integration against a real PostgreSQL         |
+| `packages/shared` | 67 unit (schemas, permissions, date helpers in 5 timezones) |
+| `apps/web`        | 38 unit (API client, sorting without mutation, form ↔ API)  |
+| `apps/api`        | 62 unit + 316 integration against a real PostgreSQL         |
 
-470 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 102 s, almost all of it in the API
+483 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 98 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -290,7 +296,8 @@ one email. Task tests force two edits from the same version to race (one 200, on
 cover drag-and-drop moves, including two drops into the same gap at once. Live-update tests
 open real WebSocket connections: handshake checks, every event type, no event for a rolled-back
 transaction, delivery from a second API instance, closing on lost access or session, and
-presence (including a crashed instance's viewers expiring). Demo tests cover isolation between visitors, the expiry, what a demo account may
+presence (including a crashed instance's viewers expiring). Assignee tests include assigning
+someone while they are being removed from the workspace. Demo tests cover isolation between visitors, the expiry, what a demo account may
 not do, and that cleanup deletes only demo data. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
@@ -306,7 +313,7 @@ PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No assignees, comments or activity log yet.
+- No comments or activity log yet.
 - No CI, deployment, E2E tests or performance numbers yet.
 - The web bundle is 1,143 kB minified (345 kB gzip) with no code-splitting yet (`vite build`,
   23 Oct 2026).

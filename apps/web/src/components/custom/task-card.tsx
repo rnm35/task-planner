@@ -16,7 +16,8 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { errorMessage } from "@/lib/api";
-import { useTaskMutations } from "@/lib/queries";
+import { initials } from "@/lib/people";
+import { useTaskMutations, useWorkspaceMembers } from "@/lib/queries";
 import { taskToFormValues, toTaskPatch, type TaskFormValues } from "@/lib/task-form";
 import TaskForm from "./task-form";
 
@@ -42,6 +43,7 @@ export default function TaskCard({
 }) {
   const [open, setOpen] = useState(false);
   const { update, remove } = useTaskMutations();
+  const assignee = useWorkspaceMembers().find((member) => member.userId === task.assigneeId);
 
   const save = (_values: TaskFormValues, changed: Partial<TaskFormValues>) => {
     if (Object.keys(changed).length === 0) {
@@ -74,6 +76,15 @@ export default function TaskCard({
               <CardDescription className="flex items-center gap-2">
                 <Badge className={PRIORITY_BADGE[task.priority]}>{task.priority}</Badge>
                 {task.dueDate && <span>Due {format(fromIsoDate(task.dueDate), "d MMM yyyy")}</span>}
+                {assignee && (
+                  <span
+                    title={`Assigned to ${assignee.displayName}`}
+                    className="ml-auto flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-[0.6rem] font-semibold text-white"
+                  >
+                    <span aria-hidden="true">{initials(assignee.displayName)}</span>
+                    <span className="sr-only">Assigned to {assignee.displayName}</span>
+                  </span>
+                )}
               </CardDescription>
             </CardHeader>
           </Card>

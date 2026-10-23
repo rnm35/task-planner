@@ -296,6 +296,10 @@ export const tasks = pgTable(
     dueDate: date("due_date", { mode: "string" }),
     position: binaryText("position").notNull(),
     version: integer("version").notNull().default(1),
+    // Who is responsible for the task. Must be a member of the board's workspace: the service
+    // layer checks that when assigning, and removing a member clears their assignments (a
+    // foreign key can't express "member of this task's workspace").
+    assigneeId: uuid("assignee_id").references(() => users.id, { onDelete: "set null" }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -305,6 +309,8 @@ export const tasks = pgTable(
     uniqueIndex("tasks_board_status_position_key").on(t.boardId, t.status, t.position),
     // Serves the calendar view (due dates within a month).
     index("tasks_due_date_idx").on(t.dueDate),
+    // Serves clearing a removed member's assignments.
+    index("tasks_assignee_idx").on(t.assigneeId),
     check("tasks_title_check", sql`char_length(btrim(${t.title})) between 1 and 200`),
     check("tasks_description_check", sql`char_length(${t.description}) <= 5000`),
     check("tasks_status_check", sql`${t.status} in (${inList(TASK_STATUSES)})`),
