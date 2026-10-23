@@ -34,6 +34,8 @@ import { healthRoutes } from "./http/routes/health";
 import { meRoutes } from "./http/routes/me";
 import { taskRoutes } from "./http/routes/tasks";
 import { liveRoutes } from "./http/routes/live";
+import { mcpRoutes } from "./http/routes/mcp";
+import { tokenRoutes } from "./http/routes/tokens";
 import { workspaceRoutes } from "./http/routes/workspaces";
 import { BoardHub } from "./realtime/hub";
 import { ChangeListener } from "./realtime/listener";
@@ -181,6 +183,7 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime,
         { name: "Comments" },
         { name: "Activity" },
         { name: "AI" },
+        { name: "Tokens" },
         { name: "Health" },
       ],
     },
@@ -239,6 +242,7 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime,
       await api.register(commentRoutes, { services });
       await api.register(activityRoutes, { services });
       await api.register(aiRoutes, { services });
+      await api.register(tokenRoutes, { services });
       await api.register(liveRoutes, {
         services,
         hub,
@@ -249,6 +253,18 @@ export async function buildApp({ config, db, pool, auth, resolveActor, realtime,
       });
     },
     { prefix: "/api/v1" },
+  );
+
+  // The MCP server (personal access tokens, no cookies): its own scope, with the same per-IP
+  // request limit as the API.
+  await app.register(
+    async (mcp) => {
+      if (config.RATE_LIMIT_ENABLED) {
+        await registerApiRateLimit(mcp, config.API_RATE_LIMIT_PER_MINUTE);
+      }
+      await mcp.register(mcpRoutes, { services, trustedOrigins: trustedOrigins(config) });
+    },
+    { prefix: "/api/mcp" },
   );
 
   return app;

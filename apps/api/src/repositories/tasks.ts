@@ -149,3 +149,40 @@ export async function clearAssignments(db: DbOrTx, workspaceId: string, userId: 
     )
     .returning({ id: tasks.id, boardId: tasks.boardId });
 }
+
+/** Escapes LIKE wildcards so a search for "100%" means the characters, not "100 then anything". */
+function likePattern(text: string): string {
+  return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+/**
+ * Tasks whose title or description contains `query` (case-insensitive), in boards of
+ * workspaces the user belongs to, optionally narrowed to one workspace or board. The join on
+ * memberships is the access check: other people's tasks can't match. Newest first.
+ */
+export function searchTasks(
+  db: DbOrTx,
+  userId: string,
+  query: string,
+  filters: { workspaceId?: string | null; boardId?: string | null },
+  limit: number,
+) {
+  const pattern = likePattern(query);
+  return db
+    .select({ ...getTableColumns(tasks), boardName: boards.name, workspaceId: boards.workspaceId })
+    .from(tasks)
+    .innerJoin(boards, eq(boards.id, tasks.boardId))
+    .innerJoin(
+      memberships,
+      and(eq(memberships.workspaceId, boards.workspaceId), eq(memberships.userId, userId)),
+    )
+    .where(
+      and(
+        sql`(${tasks.title} ilike ${pattern} or ${tasks.description} ilike ${pattern})`,
+        filters.workspaceId ? eq(boards.workspaceId, filters.workspaceId) : undefined,
+        filters.boardId ? eq(tasks.boardId, filters.boardId) : undefined,
+      ),
+    )
+    .orderBy(desc(tasks.updatedAt), desc(tasks.id))
+    .limit(limit);
+}

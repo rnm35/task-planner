@@ -130,6 +130,8 @@ describe("OpenAPI", () => {
       "/api/v1/tasks/{taskId}",
       "/api/v1/tasks/{taskId}/comments",
       "/api/v1/tasks/{taskId}/move",
+      "/api/v1/tokens",
+      "/api/v1/tokens/{tokenId}",
       "/api/v1/workspaces",
       "/api/v1/workspaces/{workspaceId}",
       "/api/v1/workspaces/{workspaceId}/boards",

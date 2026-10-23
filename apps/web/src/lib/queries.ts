@@ -37,6 +37,20 @@ export const queryKeys = {
     ["tasks", "due", workspaceId, range.dueFrom, range.dueTo] as const,
 };
 
+/** Your personal access tokens (for the MCP server). */
+export function useTokens() {
+  return useQuery({ queryKey: ["tokens"], queryFn: api.listTokens, select: (data) => data.items });
+}
+
+export function useTokenMutations() {
+  const queryClient = useQueryClient();
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["tokens"] });
+  return {
+    create: useMutation({ mutationFn: api.createToken, onSuccess: refresh }),
+    revoke: useMutation({ mutationFn: api.revokeToken, onSuccess: refresh }),
+  };
+}
+
 /** Optional server features (e.g. AI). They don't change while the app runs. */
 export function useFeatures() {
   return useQuery({ queryKey: ["features"], queryFn: api.features, staleTime: Infinity });

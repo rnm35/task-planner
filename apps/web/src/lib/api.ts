@@ -10,6 +10,9 @@ import {
   activityPageSchema,
   boardListSchema,
   boardSchema,
+  createdTokenSchema,
+  personalAccessTokenListSchema,
+  type CreateTokenInput,
   draftTaskResponseSchema,
   featuresSchema,
   commentPageSchema,
@@ -123,6 +126,10 @@ export const api = {
   deleteTask: (taskId: string) => request("DELETE", `/tasks/${id(taskId)}`, null),
 
   features: () => request("GET", "/features", featuresSchema),
+
+  listTokens: () => request("GET", "/tokens", personalAccessTokenListSchema),
+  createToken: (body: CreateTokenInput) => request("POST", "/tokens", createdTokenSchema, body),
+  revokeToken: (tokenId: string) => request("DELETE", `/tokens/${id(tokenId)}`, null),
   draftTask: (boardId: string, body: { text: string; today: string }) =>
     request("POST", `/boards/${id(boardId)}/tasks/draft`, draftTaskResponseSchema, body),
 

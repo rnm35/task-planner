@@ -41,6 +41,9 @@ production-grade, multi-user app. The original version is the first commit in th
 - **Describe a task in words** (optional, needs an Anthropic API key): "submit the report next
   Friday, high priority" fills in the new-task form for you to check and save. Tested against a
   stand-in provider; not yet run against the real API.
+- **MCP server**: AI assistants that speak the Model Context Protocol (e.g. Claude Code) can list
+  boards, read and search tasks, and add and move tasks, using a personal access token you
+  create in settings (read-only or read-write, optionally one workspace, expiring, revocable).
 - **Drag and drop** within and between columns, by mouse, touch or keyboard (Space to pick up,
   arrow keys to move, Space to drop), with screen-reader announcements.
 - **Conflict detection**: if someone else changed a task since you opened it, your save is
@@ -183,6 +186,11 @@ tiers.
   note is fenced as data in the prompt and can't close its fence. Daily token and request limits
   per user and for the whole server are reserved atomically before each call, so concurrent
   requests can't overspend (tested). Off, and hidden, without a key.
+- **MCP server and personal access tokens.** Stateless Streamable HTTP at `/api/mcp` (official
+  MCP SDK), so any instance can answer. Tokens are stored only as SHA-256 hashes, shown once,
+  and can only narrow their owner's access: every tool runs through the same services as the
+  web app, so a viewer's write token still can't write. Tokens work only on the MCP endpoint and
+  can't create tokens; the endpoint ignores cookies and refuses foreign origins.
 - **Errors.** Every non-2xx response is `{ "error": { "code", "message", "details"? } }`.
   Validation details name the field (`body.title`). Unexpected errors are logged with the request
   ID and returned as a generic 500.
@@ -199,45 +207,51 @@ requires a session cookie (401 otherwise).
 Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI JSON at
 `/api/docs/openapi.json`).
 
-| Method   | Path                                               | Description                                  |
-| -------- | -------------------------------------------------- | -------------------------------------------- |
-| `GET`    | `/me`                                              | Current user and their workspaces + roles    |
-| `POST`   | `/workspaces`                                      | Create a workspace (you become owner)        |
-| `PATCH`  | `/workspaces/:workspaceId`                         | Rename (owner)                               |
-| `DELETE` | `/workspaces/:workspaceId`                         | Delete with everything in it (owner)         |
-| `GET`    | `/workspaces/:workspaceId/members`                 | Members and roles                            |
-| `PATCH`  | `/workspaces/:workspaceId/members/:userId`         | Change a role (owner)                        |
-| `DELETE` | `/workspaces/:workspaceId/members/:userId`         | Remove (owner) or leave (yourself)           |
-| `GET`    | `/workspaces/:workspaceId/invites`                 | Pending invites (owner)                      |
-| `POST`   | `/workspaces/:workspaceId/invites`                 | Create an invite link (owner)                |
-| `DELETE` | `/workspaces/:workspaceId/invites/:inviteId`       | Revoke an invite (owner)                     |
-| `POST`   | `/invites/preview`, `/invites/accept`              | Inspect / accept a link `{ token }`          |
-| `GET`    | `/workspaces/:workspaceId/boards`                  | List boards                                  |
-| `POST`   | `/workspaces/:workspaceId/boards`                  | Create a board `{ name }`                    |
-| `GET`    | `/workspaces/:workspaceId/tasks?dueFrom=…&dueTo=…` | Tasks due in a date range (calendar)         |
-| `GET`    | `/boards/:boardId`                                 | Get a board                                  |
-| `PATCH`  | `/boards/:boardId`                                 | Rename `{ name }`                            |
-| `DELETE` | `/boards/:boardId`                                 | Delete board and its tasks (204)             |
-| `GET`    | `/boards/:boardId/tasks`                           | Tasks in column order                        |
-| `POST`   | `/boards/:boardId/tasks`                           | Create a task                                |
-| `POST`   | `/boards/:boardId/tasks/draft`                     | AI: note → draft task (nothing saved)        |
-| `GET`    | `/features`                                        | `{ ai }`: optional features available        |
-| `DELETE` | `/boards/:boardId/tasks`                           | Clear the board → `{ deletedCount }`         |
-| `GET`    | `/tasks/:taskId`                                   | Get a task                                   |
-| `PATCH`  | `/tasks/:taskId`                                   | Update some fields (`version` required)      |
-| `POST`   | `/tasks/:taskId/move`                              | Drag and drop `{ version, status, afterId }` |
-| `GET`    | `/boards/:boardId/activity?before=&limit=`         | Activity log, newest first                   |
-| `GET`    | `/tasks/:taskId/comments?before=&limit=`           | A page of comments, oldest first             |
-| `POST`   | `/tasks/:taskId/comments`                          | Comment `{ body }` (write access)            |
-| `PATCH`  | `/comments/:commentId`                             | Edit your own comment                        |
-| `DELETE` | `/comments/:commentId`                             | Delete (author or owner)                     |
-| `DELETE` | `/tasks/:taskId`                                   | Delete (204)                                 |
+| Method   | Path                                               | Description                                                               |
+| -------- | -------------------------------------------------- | ------------------------------------------------------------------------- |
+| `GET`    | `/me`                                              | Current user and their workspaces + roles                                 |
+| `POST`   | `/workspaces`                                      | Create a workspace (you become owner)                                     |
+| `PATCH`  | `/workspaces/:workspaceId`                         | Rename (owner)                                                            |
+| `DELETE` | `/workspaces/:workspaceId`                         | Delete with everything in it (owner)                                      |
+| `GET`    | `/workspaces/:workspaceId/members`                 | Members and roles                                                         |
+| `PATCH`  | `/workspaces/:workspaceId/members/:userId`         | Change a role (owner)                                                     |
+| `DELETE` | `/workspaces/:workspaceId/members/:userId`         | Remove (owner) or leave (yourself)                                        |
+| `GET`    | `/workspaces/:workspaceId/invites`                 | Pending invites (owner)                                                   |
+| `POST`   | `/workspaces/:workspaceId/invites`                 | Create an invite link (owner)                                             |
+| `DELETE` | `/workspaces/:workspaceId/invites/:inviteId`       | Revoke an invite (owner)                                                  |
+| `POST`   | `/invites/preview`, `/invites/accept`              | Inspect / accept a link `{ token }`                                       |
+| `GET`    | `/workspaces/:workspaceId/boards`                  | List boards                                                               |
+| `POST`   | `/workspaces/:workspaceId/boards`                  | Create a board `{ name }`                                                 |
+| `GET`    | `/workspaces/:workspaceId/tasks?dueFrom=…&dueTo=…` | Tasks due in a date range (calendar)                                      |
+| `GET`    | `/boards/:boardId`                                 | Get a board                                                               |
+| `PATCH`  | `/boards/:boardId`                                 | Rename `{ name }`                                                         |
+| `DELETE` | `/boards/:boardId`                                 | Delete board and its tasks (204)                                          |
+| `GET`    | `/boards/:boardId/tasks`                           | Tasks in column order                                                     |
+| `POST`   | `/boards/:boardId/tasks`                           | Create a task                                                             |
+| `POST`   | `/boards/:boardId/tasks/draft`                     | AI: note → draft task (nothing saved)                                     |
+| `GET`    | `/features`                                        | `{ ai }`: optional features available                                     |
+| `GET`    | `/tokens`                                          | Your personal access tokens (no secrets)                                  |
+| `POST`   | `/tokens`                                          | Create `{ name, scope, workspaceId?, expiresInDays? }` (token shown once) |
+| `DELETE` | `/tokens/:tokenId`                                 | Revoke                                                                    |
+| `DELETE` | `/boards/:boardId/tasks`                           | Clear the board → `{ deletedCount }`                                      |
+| `GET`    | `/tasks/:taskId`                                   | Get a task                                                                |
+| `PATCH`  | `/tasks/:taskId`                                   | Update some fields (`version` required)                                   |
+| `POST`   | `/tasks/:taskId/move`                              | Drag and drop `{ version, status, afterId }`                              |
+| `GET`    | `/boards/:boardId/activity?before=&limit=`         | Activity log, newest first                                                |
+| `GET`    | `/tasks/:taskId/comments?before=&limit=`           | A page of comments, oldest first                                          |
+| `POST`   | `/tasks/:taskId/comments`                          | Comment `{ body }` (write access)                                         |
+| `PATCH`  | `/comments/:commentId`                             | Edit your own comment                                                     |
+| `DELETE` | `/comments/:commentId`                             | Delete (author or owner)                                                  |
+| `DELETE` | `/tasks/:taskId`                                   | Delete (204)                                                              |
 
 Live updates: `GET /api/v1/boards/:boardId/live` (WebSocket). The server sends JSON events
 (`task.upserted`, `task.deleted`, `board.updated`, `board.deleted`, `board.cleared`, `resync`,
 `comment.upserted`, `comment.deleted`, `activity.added`, `presence`;
 schemas in `packages/shared/src/events.ts`) and closes with 4401 when the session ends or 4404
 when access to the board ends.
+
+MCP: `POST /api/mcp` with `Authorization: Bearer <personal access token>` (Streamable HTTP,
+stateless). Tools: `list_boards`, `get_board`, `search_tasks`, `create_task`, `move_task`.
 
 Probes: `GET /healthz` (process up) and `GET /readyz` (database reachable, else 503).
 
@@ -303,10 +317,10 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
 | `apps/web`        | 49 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 76 unit + 376 integration against a real PostgreSQL         |
+| `apps/api`        | 76 unit + 393 integration against a real PostgreSQL         |
 
-571 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 134 s, almost all of it in the API
+588 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 148 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -329,7 +343,8 @@ presence (including a crashed instance's viewers expiring). Assignee tests inclu
 someone while they are being removed from the workspace. Comment tests cover the permission
 rules and paging through comments that share a timestamp. Activity tests check what each
 change records, and that refused changes record nothing. AI tests use a stand-in provider (no
-network, no cost) and cover the spending limits, including many requests at once. Demo tests cover isolation between
+network, no cost) and cover the spending limits, including many requests at once. MCP tests
+connect with the official MCP client over HTTP and check token limits against every tool. Demo tests cover isolation between
 visitors, the expiry, what a demo account may not do, and that cleanup deletes only demo data.
 They start a throwaway embedded PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI
 service container).
@@ -349,5 +364,7 @@ service container).
 - No CI, deployment, E2E tests or performance numbers yet.
 - AI task entry hasn't been run against the real Claude API yet, and there is no accuracy
   evaluation for it yet.
-- The web bundle is 1,166 kB minified (351 kB gzip) with no code-splitting yet (`vite build`,
+- The MCP server takes personal access tokens only (no OAuth sign-in), and hasn't been tried
+  from a real assistant yet, only from the MCP SDK's client.
+- The web bundle is 1,178 kB minified (353 kB gzip) with no code-splitting yet (`vite build`,
   23 Oct 2026).

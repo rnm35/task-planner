@@ -55,6 +55,12 @@ export default function AccountMenu() {
         >
           Security
         </DropdownMenuItem>
+        <DropdownMenuItem
+          className="cursor-pointer"
+          onSelect={() => void navigate("/settings/tokens")}
+        >
+          Access tokens
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem className="cursor-pointer" onSelect={() => void signOut(false)}>
           Sign out

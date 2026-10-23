@@ -227,6 +227,24 @@ export class TaskService {
     });
   }
 
+  /**
+   * Tasks matching `query` in the caller's workspaces (the repository's membership join is the
+   * access check), optionally within one workspace or board. For the MCP search tool.
+   */
+  async search(
+    actor: Actor,
+    query: string,
+    filters: { workspaceId?: string | null; boardId?: string | null },
+    limit: number,
+  ): Promise<Array<{ task: Task; boardName: string; workspaceId: string }>> {
+    const rows = await tasksRepo.searchTasks(this.db, actor.userId, query, filters, limit);
+    return rows.map(({ boardName, workspaceId, ...task }) => ({
+      task: toTaskDto(task),
+      boardName,
+      workspaceId,
+    }));
+  }
+
   async delete(actor: Actor, taskId: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       const task = authorize(

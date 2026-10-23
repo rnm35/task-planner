@@ -6,6 +6,7 @@ import { ActivityService } from "./activity";
 import { BoardService } from "./boards";
 import { CommentService } from "./comments";
 import { TaskService } from "./tasks";
+import { TokenService } from "./tokens";
 import { WorkspaceService } from "./workspaces";
 
 export interface Services {
@@ -15,6 +16,7 @@ export interface Services {
   comments: CommentService;
   activity: ActivityService;
   ai: AiService;
+  tokens: TokenService;
 }
 
 export function createServices(
@@ -28,5 +30,6 @@ export function createServices(
     comments: new CommentService(db),
     activity: new ActivityService(db),
     ai: new AiService(db, options.ai, options.aiLimits),
+    tokens: new TokenService(db),
   };
 }

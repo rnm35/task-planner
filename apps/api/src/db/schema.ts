@@ -423,3 +423,38 @@ export const aiUsage = pgTable(
   },
   (t) => [primaryKey({ columns: [t.scope, t.day] })],
 );
+
+/*
+ * Personal access tokens, for the MCP server (an AI assistant acting on someone's boards).
+ * Only a SHA-256 hash of the token is stored; the token itself is shown once. A token can
+ * only narrow what its owner may do: `scope` (read or write) and optionally one workspace.
+ * Revoked tokens are kept (revoked_at set) so the list shows what existed and when it ended.
+ */
+export const personalAccessTokens = pgTable(
+  "personal_access_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    /** The first characters, so people can tell their tokens apart. Not enough to use one. */
+    tokenPrefix: text("token_prefix").notNull(),
+    scope: text("scope", { enum: ["read", "write"] }).notNull(),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("personal_access_tokens_user_idx").on(t.userId),
+    check(
+      "personal_access_tokens_name_check",
+      sql`char_length(btrim(${t.name})) between 1 and 100`,
+    ),
+    check("personal_access_tokens_scope_check", sql`${t.scope} in ('read', 'write')`),
+  ],
+);
+export type PersonalAccessTokenRow = typeof personalAccessTokens.$inferSelect;
