@@ -100,7 +100,7 @@ function Section({
 function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
   return (
-    <p role="alert" className="text-sm font-medium text-destructive">
+    <p role="alert" className="text-sm font-medium text-destructive-text">
       {errorMessage(error)}
     </p>
   );
@@ -144,7 +144,7 @@ function GeneralSection({
             </Button>
           )}
         </div>
-        {invalid && <p className="text-sm font-medium text-destructive">{invalid}</p>}
+        {invalid && <p className="text-sm font-medium text-destructive-text">{invalid}</p>}
         <ErrorText error={rename.error} />
         {rename.isSuccess && (
           <p role="status" className="text-sm">
@@ -340,7 +340,7 @@ function DangerSection({ workspaceId, name }: { workspaceId: string; name: strin
         </DialogTrigger>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle className="text-destructive">Delete {name}?</DialogTitle>
+            <DialogTitle className="text-destructive-text">Delete {name}?</DialogTitle>
             <DialogDescription>
               This removes all of its boards, tasks and members and can&apos;t be undone. Type the
               workspace name to confirm.

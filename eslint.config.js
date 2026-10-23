@@ -14,6 +14,10 @@ export default tseslint.config(
       "**/coverage/**",
       "**/node_modules/**",
       "apps/api/src/db/migrations/**",
+      // Playwright's output (reports, traces) and the end-to-end tests' email outbox.
+      "**/test-results/**",
+      "**/playwright-report/**",
+      "**/.e2e/**",
     ],
   },
   js.configs.recommended,
@@ -47,9 +51,16 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
-    // The web app's build config is type-checked by its own tsconfig (Node types, no DOM).
-    files: ["apps/web/vite.config.ts", "apps/web/tailwind.config.ts"],
+    // The web app's build config and its Playwright tests run in Node, type-checked by their
+    // own tsconfig (Node types, plus DOM for code the tests run inside the page).
+    files: [
+      "apps/web/vite.config.ts",
+      "apps/web/tailwind.config.ts",
+      "apps/web/playwright.config.ts",
+      "apps/web/e2e/**/*.ts",
+    ],
     languageOptions: {
+      globals: globals.node,
       parserOptions: { projectService: false, project: "apps/web/tsconfig.node.json" },
     },
   },
@@ -66,7 +77,7 @@ export default tseslint.config(
   ...pluginQuery.configs["flat/recommended"],
   {
     // Tests poke at loosely typed JSON responses; requiring full typing there adds noise only.
-    files: ["**/*.test.ts", "apps/api/test/**/*.ts"],
+    files: ["**/*.test.ts", "apps/api/test/**/*.ts", "apps/web/e2e/**/*.ts"],
     rules: {
       "@typescript-eslint/no-unsafe-assignment": "off",
       "@typescript-eslint/no-unsafe-member-access": "off",

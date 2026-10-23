@@ -60,7 +60,11 @@ function FormItem({ className, ...props }: React.ComponentProps<"div">) {
 function FormLabel({ className, ...props }: React.ComponentProps<typeof Label>) {
   const { error, formItemId } = useFormField();
   return (
-    <Label className={cn(error && "text-destructive", className)} htmlFor={formItemId} {...props} />
+    <Label
+      className={cn(error && "text-destructive-text", className)}
+      htmlFor={formItemId}
+      {...props}
+    />
   );
 }
 
@@ -83,7 +87,7 @@ function FormMessage({ className, children, ...props }: React.ComponentProps<"p"
   return (
     <p
       id={formMessageId}
-      className={cn("text-sm font-medium text-destructive", className)}
+      className={cn("text-sm font-medium text-destructive-text", className)}
       {...props}
     >
       {body}

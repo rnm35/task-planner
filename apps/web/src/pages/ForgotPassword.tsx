@@ -76,7 +76,7 @@ export default function ForgotPasswordPage() {
             )}
           />
           {error && (
-            <p role="alert" className="text-sm font-medium text-destructive">
+            <p role="alert" className="text-sm font-medium text-destructive-text">
               {error}
             </p>
           )}
@@ -88,7 +88,7 @@ export default function ForgotPasswordPage() {
             Send reset link
           </Button>
           <p className="text-center text-sm">
-            <Link to="/sign-in" className="text-primary underline-offset-4 hover:underline">
+            <Link to="/sign-in" className="text-link underline-offset-4 hover:underline">
               Back to sign in
             </Link>
           </p>

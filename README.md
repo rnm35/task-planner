@@ -191,6 +191,9 @@ tiers.
   and can only narrow their owner's access: every tool runs through the same services as the
   web app, so a viewer's write token still can't write. Tokens work only on the MCP endpoint and
   can't create tokens; the endpoint ignores cookies and refuses foreign origins.
+- **Accessibility.** Drag and drop works from the keyboard, with each step announced to screen
+  readers. Colours meet WCAG AA contrast in both themes, checked by axe in the end-to-end tests;
+  that check found and fixed several real problems (dark-mode error text was 2.0:1).
 - **Errors.** Every non-2xx response is `{ "error": { "code", "message", "details"? } }`.
   Validation details name the field (`body.title`). Unexpected errors are logged with the request
   ID and returned as a generic 500.
@@ -306,6 +309,7 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | `pnpm lint` / `pnpm format:check`  | ESLint (type-aware) / Prettier                     |
 | `pnpm typecheck`                   | `tsc --noEmit` in every package                    |
 | `pnpm test`                        | All unit and integration tests                     |
+| `pnpm test:e2e`                    | Browser end-to-end tests (Playwright, Chromium)    |
 | `pnpm db:generate --name <change>` | New SQL migration from `apps/api/src/db/schema.ts` |
 | `pnpm db:migrate` / `pnpm db:seed` | Apply migrations / load (or reset) demo data       |
 | `pnpm db:cleanup`                  | Delete expired demo accounts and old limit records |
@@ -320,8 +324,18 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | `apps/api`        | 76 unit + 393 integration against a real PostgreSQL         |
 
 588 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 148 s, almost all of it in the API
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 155 s, almost all of it in the API
 integration tests.
+
+**End-to-end** (`pnpm test:e2e`, Playwright with Chromium; 9 tests, about 43 s including
+start-up, three consecutive passing runs on 23 Oct 2026). Playwright starts its own API on a
+throwaway database and its own web server, so it doesn't touch a running dev setup. The tests
+sign up and confirm an email through the pages, set up two-step verification and sign in with a
+code, try the demo, drag tasks with the mouse and move them with the keyboard (including into an
+empty column, waiting for each screen-reader announcement), and run two separate browsers as two
+people on one board to check presence and live updates. They also run axe-core accessibility
+checks (WCAG 2.1 A and AA) on the main pages, dialogs and error states in both themes. Before
+the first run: `pnpm --filter @taskplanner/web exec playwright install chromium`.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
 validation errors, the authorisation matrix, ordering under concurrency and collation, and one
@@ -361,7 +375,8 @@ service container).
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No CI, deployment, E2E tests or performance numbers yet.
+- No CI, deployment or performance numbers yet. End-to-end tests run in Chromium only, against
+  the dev server rather than the production build.
 - AI task entry hasn't been run against the real Claude API yet, and there is no accuracy
   evaluation for it yet.
 - The MCP server takes personal access tokens only (no OAuth sign-in), and hasn't been tried

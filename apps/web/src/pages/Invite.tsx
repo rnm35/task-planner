@@ -107,7 +107,7 @@ export default function InvitePage() {
       description={`${invite.invitedByName ?? "Someone"} invited you as ${ROLE_LABELS[invite.role]}. The invite expires ${new Date(invite.expiresAt).toLocaleDateString()}.`}
     >
       {accept.isError && (
-        <p role="alert" className="mb-3 text-sm font-medium text-destructive">
+        <p role="alert" className="mb-3 text-sm font-medium text-destructive-text">
           {errorMessage(accept.error)}
         </p>
       )}

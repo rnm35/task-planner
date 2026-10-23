@@ -121,7 +121,7 @@ export default function BoardPage() {
           ))}
         </div>
 
-        {tasks.isError && <p className="text-destructive">{errorMessage(tasks.error)}</p>}
+        {tasks.isError && <p className="text-destructive-text">{errorMessage(tasks.error)}</p>}
 
         {tasks.isSuccess && total > 0 && (
           <>

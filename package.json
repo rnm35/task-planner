@@ -14,6 +14,7 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter @taskplanner/web test:e2e",
     "db:generate": "pnpm --filter @taskplanner/api db:generate",
     "db:migrate": "pnpm --filter @taskplanner/api db:migrate",
     "db:seed": "pnpm --filter @taskplanner/api db:seed",

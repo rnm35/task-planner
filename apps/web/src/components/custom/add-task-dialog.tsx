@@ -124,7 +124,7 @@ function DescribeTask({
         </Button>
       </div>
       {draft.isError && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive-text">
           {errorMessage(draft.error)}
         </p>
       )}

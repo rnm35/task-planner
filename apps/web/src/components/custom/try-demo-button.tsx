@@ -40,7 +40,7 @@ export default function TryDemoButton() {
         {pending ? "Setting up your demo…" : "Try the demo, no sign-up"}
       </Button>
       {error && (
-        <p role="alert" className="text-center text-sm font-medium text-destructive">
+        <p role="alert" className="text-center text-sm font-medium text-destructive-text">
           {error}
         </p>
       )}

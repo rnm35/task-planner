@@ -51,7 +51,7 @@ export default function BoardNameField({
         aria-describedby={message ? "board-name-error" : undefined}
       />
       {message && (
-        <p id="board-name-error" className="mt-2 text-sm font-medium text-destructive">
+        <p id="board-name-error" className="mt-2 text-sm font-medium text-destructive-text">
           {message}
         </p>
       )}

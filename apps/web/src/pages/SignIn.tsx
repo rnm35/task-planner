@@ -77,7 +77,7 @@ export default function SignInPage() {
             )}
           />
           {error && (
-            <p role="alert" className="text-sm font-medium text-destructive">
+            <p role="alert" className="text-sm font-medium text-destructive-text">
               {error}
             </p>
           )}
@@ -89,7 +89,7 @@ export default function SignInPage() {
             Sign in
           </Button>
           <p className="text-center text-sm">
-            <Link to="/forgot-password" className="text-primary underline-offset-4 hover:underline">
+            <Link to="/forgot-password" className="text-link underline-offset-4 hover:underline">
               Forgot your password?
             </Link>
           </p>
@@ -97,7 +97,7 @@ export default function SignInPage() {
             New here?{" "}
             <Link
               to="/sign-up"
-              className="font-medium text-primary underline-offset-4 hover:underline"
+              className="font-medium text-link underline-offset-4 hover:underline"
             >
               Create an account
             </Link>

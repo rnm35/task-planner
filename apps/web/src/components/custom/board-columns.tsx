@@ -150,10 +150,23 @@ export default function BoardColumns({
       ? `in ${STATUS_LABELS[status]}`
       : `position ${position + 1} of ${ids.length} in ${STATUS_LABELS[status]}`;
   };
+  /**
+   * Whether the card is still where it was picked up: over itself, or over its own column while
+   * it hasn't left that column. dnd-kit reports that as a drag-over straight after pickup, and
+   * announcing it would replace "Picked up …" before a screen reader has said it.
+   */
+  const stillAtStart = (activeId: UniqueIdentifier, overId: UniqueIdentifier) => {
+    const original = byId.get(String(activeId))?.status;
+    if (!original) return false;
+    const current = dragColumns ? columnOf(activeId, dragColumns) : original;
+    return overId === activeId || (overId === columnId(original) && current === original);
+  };
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${titleOf(active.id)}.`,
     onDragOver: ({ active, over }) =>
-      over ? `${titleOf(active.id)} is now ${describePlace(over.id)}.` : undefined,
+      over && !stillAtStart(active.id, over.id)
+        ? `${titleOf(active.id)} is now ${describePlace(over.id)}.`
+        : undefined,
     onDragEnd: ({ active, over }) =>
       over ? `Dropped ${titleOf(active.id)}.` : `${titleOf(active.id)} was not moved.`,
     onDragCancel: ({ active }) => `Cancelled. ${titleOf(active.id)} was not moved.`,
@@ -164,7 +177,7 @@ export default function BoardColumns({
   return (
     <>
       {move.isError && (
-        <p role="alert" className="text-sm font-medium text-destructive">
+        <p role="alert" className="text-sm font-medium text-destructive-text">
           {move.error instanceof ApiError && move.error.status === 409
             ? "Someone else changed this board at the same time. It has been refreshed; please try that move again."
             : `Couldn't move the task: ${errorMessage(move.error)}`}

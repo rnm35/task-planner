@@ -68,7 +68,7 @@ export default function AccountMenu() {
         <DropdownMenuItem className="cursor-pointer" onSelect={() => void signOut(true)}>
           Sign out of all devices
         </DropdownMenuItem>
-        {error && <p className="px-2 py-1.5 text-sm text-destructive">{error}</p>}
+        {error && <p className="px-2 py-1.5 text-sm text-destructive-text">{error}</p>}
       </DropdownMenuContent>
     </DropdownMenu>
   );

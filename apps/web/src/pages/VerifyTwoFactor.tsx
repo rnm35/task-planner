@@ -79,7 +79,7 @@ export default function VerifyTwoFactorPage() {
           />
         </div>
         {error && (
-          <p id="mfa-error" role="alert" className="text-sm font-medium text-destructive">
+          <p id="mfa-error" role="alert" className="text-sm font-medium text-destructive-text">
             {error}
           </p>
         )}
@@ -97,7 +97,7 @@ export default function VerifyTwoFactorPage() {
         <button
           type="button"
           onClick={switchMode}
-          className="w-full text-center text-sm text-primary underline-offset-4 hover:underline"
+          className="w-full text-center text-sm text-link underline-offset-4 hover:underline"
         >
           {mode === "totp" ? "Use a recovery code instead" : "Use your authenticator app instead"}
         </button>

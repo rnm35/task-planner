@@ -351,7 +351,7 @@ function ScanStep({
 function ErrorText({ children }: { children: ReactNode }) {
   if (!children) return null;
   return (
-    <p role="alert" className="text-sm font-medium text-destructive">
+    <p role="alert" className="text-sm font-medium text-destructive-text">
       {children}
     </p>
   );

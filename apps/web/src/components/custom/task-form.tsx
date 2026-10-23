@@ -228,7 +228,7 @@ export default function TaskForm({
           />
         </fieldset>
         {error ? (
-          <p className="text-sm font-medium text-destructive">{errorMessage(error)}</p>
+          <p className="text-sm font-medium text-destructive-text">{errorMessage(error)}</p>
         ) : null}
         {!readOnly && (
           <div className="flex justify-end gap-2 pt-3">

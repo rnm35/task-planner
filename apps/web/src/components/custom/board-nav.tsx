@@ -9,7 +9,7 @@ export default function BoardNav({ onNavigate }: { onNavigate?: () => void }) {
   const boards = useBoards(workspace?.id);
 
   if (boards.isError) {
-    return <p className="px-3 text-sm text-destructive">{errorMessage(boards.error)}</p>;
+    return <p className="px-3 text-sm text-destructive-text">{errorMessage(boards.error)}</p>;
   }
   return (
     <>

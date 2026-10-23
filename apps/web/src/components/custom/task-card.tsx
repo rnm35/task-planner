@@ -22,10 +22,11 @@ import { taskToFormValues, toTaskPatch, type TaskFormValues } from "@/lib/task-f
 import TaskComments from "./task-comments";
 import TaskForm from "./task-form";
 
+// Pastel badges need dark text in both themes (the default light text is ~1.7:1 on them).
 const PRIORITY_BADGE: Record<Task["priority"], string> = {
-  low: "bg-yellow-300 hover:bg-yellow-400",
-  medium: "bg-pink-300 hover:bg-pink-400",
-  high: "bg-green-300 hover:bg-green-400",
+  low: "bg-yellow-300 text-slate-900 hover:bg-yellow-400",
+  medium: "bg-pink-300 text-slate-900 hover:bg-pink-400",
+  high: "bg-green-300 text-slate-900 hover:bg-green-400",
 };
 
 /**
@@ -142,7 +143,9 @@ function DeleteTaskButton({
             &ldquo;{task.title}&rdquo; will be permanently deleted. This action cannot be undone.
           </DialogDescription>
         </DialogHeader>
-        {remove.isError && <p className="text-sm text-destructive">{errorMessage(remove.error)}</p>}
+        {remove.isError && (
+          <p className="text-sm text-destructive-text">{errorMessage(remove.error)}</p>
+        )}
         <DialogFooter>
           <DialogClose asChild>
             <Button variant="secondary">Cancel</Button>

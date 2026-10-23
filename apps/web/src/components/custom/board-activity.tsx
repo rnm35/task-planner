@@ -33,7 +33,7 @@ export default function BoardActivity({ boardId }: { boardId: string }) {
         <div className="-mx-2 flex-1 overflow-y-auto px-2">
           {activity.isPending && open && <p className="text-sm text-muted-foreground">Loading…</p>}
           {activity.isError && (
-            <p className="text-sm text-destructive">{errorMessage(activity.error)}</p>
+            <p className="text-sm text-destructive-text">{errorMessage(activity.error)}</p>
           )}
           {activity.isSuccess && entries.length === 0 && (
             <p className="text-sm text-muted-foreground">Nothing has happened on this board yet.</p>

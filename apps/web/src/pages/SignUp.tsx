@@ -91,7 +91,7 @@ export default function SignUpPage() {
             )}
           />
           {error && (
-            <p role="alert" className="text-sm font-medium text-destructive">
+            <p role="alert" className="text-sm font-medium text-destructive-text">
               {error}
             </p>
           )}
@@ -106,7 +106,7 @@ export default function SignUpPage() {
             Already have an account?{" "}
             <Link
               to="/sign-in"
-              className="font-medium text-primary underline-offset-4 hover:underline"
+              className="font-medium text-link underline-offset-4 hover:underline"
             >
               Sign in
             </Link>

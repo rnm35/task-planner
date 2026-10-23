@@ -21,5 +21,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Unit tests only; the browser tests in e2e/ run under Playwright.
+    include: ["src/**/*.test.{ts,tsx}"],
   },
 });

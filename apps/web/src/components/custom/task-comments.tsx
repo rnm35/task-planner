@@ -70,7 +70,7 @@ export default function TaskComments({ taskId }: { taskId: string }) {
         </Button>
       )}
       {comments.isError && (
-        <p className="text-sm text-destructive">{errorMessage(comments.error)}</p>
+        <p className="text-sm text-destructive-text">{errorMessage(comments.error)}</p>
       )}
       {comments.isSuccess && thread.length === 0 && (
         <p className="text-sm text-muted-foreground">No comments yet.</p>
@@ -92,7 +92,7 @@ export default function TaskComments({ taskId }: { taskId: string }) {
         ))}
       </ol>
       {(edit.isError || remove.isError) && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive-text">
           {errorMessage(edit.error ?? remove.error)}
         </p>
       )}
@@ -112,7 +112,7 @@ export default function TaskComments({ taskId }: { taskId: string }) {
             className="min-h-[60px]"
           />
           {add.isError && (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-destructive-text">
               {errorMessage(add.error)}
             </p>
           )}
@@ -208,7 +208,7 @@ function CommentItem({
                 <>
                   <button
                     type="button"
-                    className="font-medium text-destructive underline-offset-4 hover:underline"
+                    className="font-medium text-destructive-text underline-offset-4 hover:underline"
                     onClick={onDelete}
                   >
                     Delete this comment

@@ -45,7 +45,7 @@ export default function BoardActions({ board }: { board: Board }) {
             Clear Board
           </DropdownMenuItem>
           <DropdownMenuItem
-            className="cursor-pointer text-destructive focus:text-destructive"
+            className="cursor-pointer text-destructive-text focus:text-destructive-text"
             onSelect={() => setDialog("delete")}
           >
             Delete Board
@@ -102,7 +102,9 @@ function ClearBoard({ board, onDone }: { board: Board; onDone: () => void }) {
           This action will remove all tasks and cannot be reversed.
         </DialogDescription>
       </DialogHeader>
-      {clear.isError && <p className="text-sm text-destructive">{errorMessage(clear.error)}</p>}
+      {clear.isError && (
+        <p className="text-sm text-destructive-text">{errorMessage(clear.error)}</p>
+      )}
       <DialogFooter>
         <DialogClose asChild>
           <Button variant="outline">Cancel</Button>
@@ -125,14 +127,16 @@ function DeleteBoard({ board }: { board: Board }) {
   return (
     <DialogContent>
       <DialogHeader>
-        <DialogTitle className="text-destructive">Delete this Board?</DialogTitle>
+        <DialogTitle className="text-destructive-text">Delete this Board?</DialogTitle>
         <DialogDescription>
           Are you sure you want to delete the{" "}
           <span className="font-bold dark:text-white">{board.name}</span> board? This action will
           remove all its tasks and cannot be reversed.
         </DialogDescription>
       </DialogHeader>
-      {remove.isError && <p className="text-sm text-destructive">{errorMessage(remove.error)}</p>}
+      {remove.isError && (
+        <p className="text-sm text-destructive-text">{errorMessage(remove.error)}</p>
+      )}
       <DialogFooter>
         <DialogClose asChild>
           <Button variant="secondary">Cancel</Button>

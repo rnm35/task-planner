@@ -71,7 +71,7 @@ export default function NewWorkspaceDialog({ trigger }: { trigger: ReactNode }) 
               placeholder="i.e. Product team"
               aria-invalid={Boolean(error)}
             />
-            {error && <p className="text-sm font-medium text-destructive">{error}</p>}
+            {error && <p className="text-sm font-medium text-destructive-text">{error}</p>}
           </div>
           <DialogFooter>
             <Button type="submit" className="text-white" disabled={create.isPending}>

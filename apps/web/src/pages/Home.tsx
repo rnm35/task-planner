@@ -74,7 +74,7 @@ export default function HomePage() {
               </TabsTrigger>
             ))}
           </TabsList>
-          {due.isError && <p className="p-3 text-destructive">{errorMessage(due.error)}</p>}
+          {due.isError && <p className="p-3 text-destructive-text">{errorMessage(due.error)}</p>}
           {tabs.map((tab) => (
             <TabsContent key={tab.value} value={tab.value}>
               {due.isSuccess && tab.tasks.length === 0 ? (

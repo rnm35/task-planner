@@ -73,7 +73,7 @@ export default function AccessTokensPage() {
           </CardHeader>
           <div className="p-4 pt-0 lg:p-6 lg:pt-0">
             {tokens.isError && (
-              <p className="text-sm text-destructive">{errorMessage(tokens.error)}</p>
+              <p className="text-sm text-destructive-text">{errorMessage(tokens.error)}</p>
             )}
             {tokens.isSuccess && tokens.data.length === 0 && (
               <p className="text-sm text-muted-foreground">No tokens yet.</p>
@@ -186,7 +186,7 @@ function CreateToken({ onCreated }: { onCreated: (created: CreatedToken) => void
           </Button>
         </div>
         {create.isError && (
-          <p role="alert" className="text-sm text-destructive sm:col-span-2">
+          <p role="alert" className="text-sm text-destructive-text sm:col-span-2">
             {errorMessage(create.error)}
           </p>
         )}
@@ -280,7 +280,7 @@ function TokenRow({ token }: { token: PersonalAccessToken }) {
         </div>
       )}
       {revoke.isError && (
-        <p className="w-full text-sm text-destructive">{errorMessage(revoke.error)}</p>
+        <p className="w-full text-sm text-destructive-text">{errorMessage(revoke.error)}</p>
       )}
     </li>
   );
