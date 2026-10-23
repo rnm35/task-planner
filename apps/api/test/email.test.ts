@@ -1,6 +1,8 @@
 import type { MeResponse } from "@taskplanner/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sessions, users, verifications } from "../src/db/schema";
+import { sql } from "drizzle-orm";
+import { emailSendLog, sessions, users, verifications } from "../src/db/schema";
+import { emailsSettled } from "../src/email";
 import {
   authHelpers,
   linkIn,
@@ -25,13 +27,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** Emails sent so far, once the queued ones have gone out. */
+async function sentCount(): Promise<number> {
+  await emailsSettled();
+  return ctx.emails.length;
+}
+
+/** Pretend the last emails went out a while ago, so the per-address throttle allows another. */
+async function aMinuteLater(): Promise<void> {
+  await emailsSettled();
+  await ctx.database.db.update(emailSendLog).set({ lastSentAt: sql`now() - interval '2 minutes'` });
+}
+
 describe("email verification", () => {
   it("sign-up emails a verification link and creates no session yet", async () => {
     const response = await signUp({ name: "Ada", email: EMAIL, password: PASSWORD });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ token: null });
 
-    const message = lastEmailTo(EMAIL);
+    const message = await lastEmailTo(EMAIL);
     expect(message.subject).toBe("Confirm your email for Task Planner");
     const link = new URL(linkIn(message));
     expect(link.origin).toBe(TEST_APP_ORIGIN);
@@ -42,25 +56,27 @@ describe("email verification", () => {
 
   it("an unverified account can't sign in; trying sends a fresh link", async () => {
     await signUp({ name: "Ada", email: EMAIL, password: PASSWORD });
-    const before = ctx.emails.length;
+    await aMinuteLater();
+    const before = await sentCount();
     const response = await signIn(EMAIL, PASSWORD);
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ code: "EMAIL_NOT_VERIFIED" });
     expect(response.cookies.find((c) => c.name === SESSION_COOKIE)).toBeUndefined();
-    expect(ctx.emails.length).toBe(before + 1);
-    expect(lastEmailTo(EMAIL).subject).toContain("Confirm");
+    expect(await sentCount()).toBe(before + 1);
+    expect((await lastEmailTo(EMAIL)).subject).toContain("Confirm");
   });
 
   it("a wrong password for an unverified account doesn't send anything", async () => {
     await signUp({ name: "Ada", email: EMAIL, password: PASSWORD });
-    const before = ctx.emails.length;
+    await aMinuteLater();
+    const before = await sentCount();
     expect((await signIn(EMAIL, "not the password at all")).statusCode).toBe(401);
-    expect(ctx.emails.length).toBe(before);
+    expect(await sentCount()).toBe(before);
   });
 
   it("the link verifies the address, signs in once, and redirects to the app", async () => {
     await signUp({ name: "Ada", email: EMAIL, password: PASSWORD });
-    const link = linkIn(lastEmailTo(EMAIL));
+    const link = linkIn(await lastEmailTo(EMAIL));
 
     const first = await followLink(link);
     expect(first.statusCode).toBe(302);
@@ -76,7 +92,7 @@ describe("email verification", () => {
 
   it("a tampered link is rejected", async () => {
     await signUp({ name: "Ada", email: EMAIL, password: PASSWORD });
-    const link = new URL(linkIn(lastEmailTo(EMAIL)));
+    const link = new URL(linkIn(await lastEmailTo(EMAIL)));
     const token = link.searchParams.get("token") ?? "";
     link.searchParams.set("token", `${token.slice(0, -2)}xx`);
     const response = await followLink(link.toString());
@@ -87,7 +103,7 @@ describe("email verification", () => {
 
   it("a link older than an hour is rejected", async () => {
     await signUp({ name: "Ada", email: EMAIL, password: PASSWORD });
-    const link = linkIn(lastEmailTo(EMAIL));
+    const link = linkIn(await lastEmailTo(EMAIL));
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 61 * 60 * 1000);
     const response = await followLink(link);
@@ -96,7 +112,7 @@ describe("email verification", () => {
 
   it("a callback URL outside the app is refused (no open redirect)", async () => {
     await signUp({ name: "Ada", email: EMAIL, password: PASSWORD });
-    const link = new URL(linkIn(lastEmailTo(EMAIL)));
+    const link = new URL(linkIn(await lastEmailTo(EMAIL)));
     link.searchParams.set("callbackURL", "https://evil.example/phish");
     const response = await followLink(link.toString());
     expect(response.statusCode).toBe(403);
@@ -108,7 +124,7 @@ describe("email verification", () => {
       email: EMAIL,
       password: PASSWORD,
     });
-    const message = lastEmailTo(EMAIL);
+    const message = await lastEmailTo(EMAIL);
     expect(message.html).not.toContain('<a href="https://evil.example">');
     expect(message.html).toContain("&lt;a href=&quot;https://evil.example&quot;&gt;Win&lt;/a&gt;");
   });
@@ -128,7 +144,7 @@ describe("sign-up does not reveal which emails have accounts", () => {
     });
     expect(shape(duplicate.json())).toEqual(shape(fresh.json()));
 
-    const notice = lastEmailTo(EMAIL);
+    const notice = await lastEmailTo(EMAIL);
     expect(notice.subject).toBe("Someone tried to sign up with your email");
     expect(linkIn(notice)).toBe(`${TEST_APP_ORIGIN}/sign-in`);
   });
@@ -141,7 +157,7 @@ describe("password reset", () => {
 
   /** Follows the emailed link to the app's reset page and returns the token from its URL. */
   async function tokenFromEmail(email: string): Promise<string> {
-    const response = await followLink(linkIn(lastEmailTo(email, "Reset")));
+    const response = await followLink(linkIn(await lastEmailTo(email, "Reset")));
     expect(response.statusCode).toBe(302);
     const location = new URL(response.headers.location as string, TEST_APP_ORIGIN);
     expect(location.pathname).toBe(RESET_PAGE);
@@ -150,13 +166,13 @@ describe("password reset", () => {
 
   it("answers the same for known and unknown addresses; only a real account gets an email", async () => {
     await newUser(EMAIL);
-    const before = ctx.emails.length;
+    const before = await sentCount();
     const known = await requestReset("ADA@example.test");
     const unknown = await requestReset("nobody@example.test");
     expect(known.statusCode).toBe(200);
     expect(known.json()).toEqual(unknown.json());
-    expect(ctx.emails.length).toBe(before + 1);
-    expect(lastEmailTo(EMAIL).subject).toBe("Reset your Task Planner password");
+    expect(await sentCount()).toBe(before + 1);
+    expect((await lastEmailTo(EMAIL)).subject).toBe("Reset your Task Planner password");
   });
 
   it("sets a new password, signs out every session, and notifies the user", async () => {
@@ -175,7 +191,7 @@ describe("password reset", () => {
     expect((await me(oldSession)).statusCode).toBe(401);
     expect((await signIn(EMAIL, PASSWORD)).statusCode).toBe(401);
     expect((await signIn(EMAIL, "a brand new passphrase")).statusCode).toBe(200);
-    expect(lastEmailTo(EMAIL).subject).toBe("Your Task Planner password was changed");
+    expect((await lastEmailTo(EMAIL)).subject).toBe("Your Task Planner password was changed");
   });
 
   it("a reset token works once", async () => {
@@ -228,10 +244,10 @@ describe("password reset", () => {
 
   it("refuses to send a reset link pointing outside the app (no open redirect)", async () => {
     await newUser(EMAIL);
-    const before = ctx.emails.length;
+    const before = await sentCount();
     const response = await requestReset(EMAIL, "https://evil.example/reset");
     expect(response.statusCode).toBe(403);
-    expect(ctx.emails.length).toBe(before);
+    expect(await sentCount()).toBe(before);
   });
 
   it("an invalid token sends the browser back to the app with an error", async () => {
@@ -240,6 +256,36 @@ describe("password reset", () => {
     );
     expect(response.statusCode).toBe(302);
     expect(response.headers.location).toBe(`${TEST_APP_ORIGIN}${RESET_PAGE}?error=INVALID_TOKEN`);
+  });
+});
+
+describe("per-address email throttle", () => {
+  it("sends at most one email of a kind per address per minute", async () => {
+    await newUser(EMAIL);
+    const before = await sentCount();
+    // Five reset requests at once, as a script trying to flood the inbox would send.
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        post("/api/auth/request-password-reset", { email: EMAIL, redirectTo: RESET_PAGE }),
+      ),
+    );
+    for (const response of responses) expect(response.statusCode).toBe(200);
+    expect(await sentCount()).toBe(before + 1);
+
+    await aMinuteLater();
+    await post("/api/auth/request-password-reset", { email: EMAIL, redirectTo: RESET_PAGE });
+    expect(await sentCount()).toBe(before + 2);
+  });
+
+  it("throttles each kind separately", async () => {
+    await signUp({ name: "Ada", email: EMAIL, password: PASSWORD });
+    // The verification email just went out; a reset request is a different kind.
+    await post("/api/auth/request-password-reset", { email: EMAIL, redirectTo: RESET_PAGE });
+    await emailsSettled();
+    expect(ctx.emails.map((m) => m.subject).sort()).toEqual([
+      "Confirm your email for Task Planner",
+      "Reset your Task Planner password",
+    ]);
   });
 });
 

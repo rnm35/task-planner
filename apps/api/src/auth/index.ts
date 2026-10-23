@@ -1,22 +1,34 @@
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, signUpBodySchema } from "@taskplanner/shared";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import { twoFactor } from "better-auth/plugins";
 import type { Config } from "../config";
 import type { Db } from "../db/client";
-import { accounts, sessions, twoFactors, users, verifications } from "../db/schema";
-import { deliverInBackground, type EmailSender } from "../email";
+import { accounts, rateLimits, sessions, twoFactors, users, verifications } from "../db/schema";
+import { deliverInBackground, type EmailMessage, type EmailSender } from "../email";
 import {
   existingAccountMessage,
   passwordChangedMessage,
   resetPasswordMessage,
   verifyEmailMessage,
 } from "../email/templates";
+import {
+  claimEmailSlot,
+  clearSignInFailures,
+  recordSignInFailure,
+  signInPausedFor,
+} from "../repositories/abuse";
 import { createPersonalWorkspace } from "../repositories/workspaces";
 import { hashPassword, verifyPassword } from "./password";
 
-export type AuthConfig = Pick<Config, "NODE_ENV" | "AUTH_SECRET" | "APP_ORIGIN" | "CORS_ORIGINS">;
+export type AuthConfig = Pick<
+  Config,
+  "NODE_ENV" | "AUTH_SECRET" | "APP_ORIGIN" | "CORS_ORIGINS" | "RATE_LIMIT_ENABLED"
+>;
+
+/** At most one email of each kind per address per minute, however often it is requested. */
+export const EMAIL_RESEND_INTERVAL_SECONDS = 60;
 
 /** Origins allowed to make state-changing, cookie-authenticated requests (CSRF allowlist). */
 export function trustedOrigins(config: AuthConfig): string[] {
@@ -41,6 +53,14 @@ export function trustedOrigins(config: AuthConfig): string[] {
  * 4. Sessions last 7 days and slide: a session used after a day gets its expiry pushed back.
  */
 export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
+  // Emails anyone can trigger for an address (verification, reset, "you already have an
+  // account") are throttled per address, so these endpoints can't be used to flood an inbox.
+  // The check runs in the background with the send, so response timing doesn't reveal it.
+  const sendThrottled = (kind: string, message: EmailMessage) =>
+    deliverInBackground(email, message, () =>
+      claimEmailSlot(db, message.to, kind, EMAIL_RESEND_INTERVAL_SECONDS),
+    );
+
   return betterAuth({
     appName: "Task Planner",
     secret: config.AUTH_SECRET,
@@ -53,7 +73,7 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
     database: drizzleAdapter(db, {
       provider: "pg",
       usePlural: true, // model "user" → table object `users`, etc.
-      schema: { users, sessions, accounts, verifications, twoFactors },
+      schema: { users, sessions, accounts, verifications, twoFactors, rateLimits },
     }),
 
     plugins: [
@@ -104,7 +124,7 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
        */
       requireEmailVerification: true,
       onExistingUserSignUp: async ({ user }) => {
-        deliverInBackground(email, existingAccountMessage(user, config.APP_ORIGIN));
+        sendThrottled("existing-account", existingAccountMessage(user, config.APP_ORIGIN));
       },
       password: { hash: hashPassword, verify: verifyPassword },
 
@@ -117,11 +137,14 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
        * user is told their password changed. MFA still applies at the next sign-in.
        */
       sendResetPassword: async ({ user, url }) => {
-        deliverInBackground(email, resetPasswordMessage(user, url));
+        sendThrottled("reset-password", resetPasswordMessage(user, url));
       },
       resetPasswordTokenExpiresIn: 60 * 60,
       revokeSessionsOnPasswordReset: true,
       onPasswordReset: async ({ user }) => {
+        // Proving control of the inbox also lifts any sign-in pause (see auth/backoff.ts).
+        await clearSignInFailures(db, user.email);
+        // Not throttled: it only follows a successful reset, and the owner must always hear.
         deliverInBackground(email, passwordChangedMessage(user, config.APP_ORIGIN));
       },
     },
@@ -134,7 +157,7 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
      */
     emailVerification: {
       sendVerificationEmail: async ({ user, url }) => {
-        deliverInBackground(email, verifyEmailMessage(user, url));
+        sendThrottled("verify-email", verifyEmailMessage(user, url));
       },
       sendOnSignUp: true,
       sendOnSignIn: true,
@@ -145,6 +168,30 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
     // Store verification identifiers (password-reset tokens, MFA challenge ids) as hashes, so a
     // copy of the database can't be used to reset anyone's password.
     verification: { storeIdentifier: "hashed" },
+
+    /*
+     * Per-IP request limits on the auth endpoints, counted in Postgres (`rate_limits`) so every
+     * API instance shares one count and a restart doesn't reset it. Better Auth increments with
+     * conditional UPDATEs, so concurrent requests can't all slip under the limit. The client
+     * IP is the one Fastify resolved (see http/routes/auth.ts and TRUST_PROXY).
+     *
+     * Limits are per IP per path, generous enough for a person and tight enough for a script:
+     * the per-account backoff below covers attacks spread over many IPs.
+     */
+    rateLimit: {
+      enabled: config.RATE_LIMIT_ENABLED,
+      storage: "database",
+      window: 60,
+      max: 100,
+      customRules: {
+        "/sign-in/email": { window: 60, max: 10 },
+        "/sign-up/email": { window: 10 * 60, max: 5 },
+        "/request-password-reset": { window: 10 * 60, max: 5 },
+        "/send-verification-email": { window: 10 * 60, max: 5 },
+        "/reset-password": { window: 10 * 60, max: 10 },
+        "/two-factor/*": { window: 60, max: 10 },
+      },
+    },
 
     session: {
       expiresIn: 60 * 60 * 24 * 7, // 7 days
@@ -171,12 +218,46 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
       // Validate sign-up with the same Zod schema the web form uses (name rules, email shape),
       // before Better Auth touches the database.
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== "/sign-up/email") return;
-        const result = signUpBodySchema.safeParse(ctx.body);
-        if (!result.success) {
-          throw new APIError("BAD_REQUEST", {
-            message: result.error.issues[0]?.message ?? "Invalid sign-up details",
-          });
+        if (ctx.path === "/sign-up/email") {
+          const result = signUpBodySchema.safeParse(ctx.body);
+          if (!result.success) {
+            throw new APIError("BAD_REQUEST", {
+              message: result.error.issues[0]?.message ?? "Invalid sign-up details",
+            });
+          }
+        }
+
+        // Per-account backoff (auth/backoff.ts): while paused, refuse every attempt, right or
+        // wrong, before the password is even checked. Unknown addresses are counted and paused
+        // the same way, so the response never reveals whether an account exists.
+        if (ctx.path === "/sign-in/email") {
+          const address = signInEmail(ctx.body);
+          const seconds = address ? await signInPausedFor(db, address) : 0;
+          if (seconds > 0) {
+            throw new APIError(
+              "TOO_MANY_REQUESTS",
+              {
+                code: "SIGN_IN_PAUSED",
+                message: `Too many failed attempts. Try again in ${formatWait(seconds)}, or reset your password.`,
+              },
+              { "retry-after": String(seconds) },
+            );
+          }
+        }
+      }),
+
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/sign-in/email") return;
+        const address = signInEmail(ctx.body);
+        if (!address) return;
+        const outcome = ctx.context.returned;
+        if (isAPIError(outcome)) {
+          // 401 is "wrong email or password"; other errors (unverified email, our own pause)
+          // aren't guesses at the password.
+          if (outcome.statusCode === 401) await recordSignInFailure(db, address);
+        } else {
+          // Correct password (including the first step of an MFA sign-in).
+          await clearSignInFailures(db, address);
         }
       }),
     },
@@ -195,3 +276,14 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
 }
 
 export type Auth = ReturnType<typeof createAuth>;
+
+/** The address a sign-in request is for, normalised the way Better Auth stores it. */
+function signInEmail(body: unknown): string | null {
+  const value = (body as { email?: unknown } | undefined)?.email;
+  return typeof value === "string" && value.length > 0 ? value.trim().toLowerCase() : null;
+}
+
+function formatWait(seconds: number): string {
+  const minutes = Math.ceil(seconds / 60);
+  return minutes <= 1 ? "a minute" : `${minutes} minutes`;
+}

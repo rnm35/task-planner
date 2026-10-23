@@ -16,10 +16,15 @@ export const authRoutes: FastifyPluginAsync<{ auth: Auth }> = async (app, { auth
     schema: { hide: true },
     handler: async (request, reply) => {
       const url = new URL(request.url, `${request.protocol}://${request.host}`);
+      // Better Auth takes the client IP (for rate limits and the sessions list) from
+      // X-Forwarded-For, which any client can set. Replace it with the address Fastify resolved:
+      // the TCP peer, or the proxy-reported client only for proxies TRUST_PROXY allows.
+      const headers = fromNodeHeaders(request.headers);
+      headers.set("x-forwarded-for", request.ip);
       const response = await auth.handler(
         new Request(url, {
           method: request.method,
-          headers: fromNodeHeaders(request.headers),
+          headers,
           body: request.body === undefined ? undefined : JSON.stringify(request.body),
         }),
       );

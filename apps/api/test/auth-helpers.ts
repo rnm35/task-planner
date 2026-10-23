@@ -1,4 +1,5 @@
 import { expect } from "vitest";
+import { emailsSettled } from "../src/email";
 import { TEST_APP_ORIGIN, type TestContext } from "./helpers";
 
 /** Cookie-level helpers for tests that drive Better Auth over HTTP, like a browser would. */
@@ -49,8 +50,9 @@ export function authHelpers(ctx: TestContext) {
   const me = (cookie?: string) =>
     ctx.app.inject({ method: "GET", url: "/api/v1/me", headers: cookie ? { cookie } : {} });
 
-  /** The newest email sent to `address` (throws if none). */
-  const lastEmailTo = (address: string, subjectIncludes?: string) => {
+  /** The newest email sent to `address` (throws if none), once queued emails have gone out. */
+  const lastEmailTo = async (address: string, subjectIncludes?: string) => {
+    await emailsSettled();
     const message = ctx.emails.findLast(
       (m) => m.to === address && (!subjectIncludes || m.subject.includes(subjectIncludes)),
     );
@@ -73,7 +75,7 @@ export function authHelpers(ctx: TestContext) {
   const newUser = async (email = "ada@example.test", name = "Ada") => {
     const response = await signUp({ name, email, password: PASSWORD });
     expect(response.statusCode).toBe(200);
-    const verified = await followLink(linkIn(lastEmailTo(email.toLowerCase(), "Confirm")));
+    const verified = await followLink(linkIn(await lastEmailTo(email.toLowerCase(), "Confirm")));
     expect(verified.statusCode).toBe(302);
     return sessionCookie(verified);
   };

@@ -2,7 +2,7 @@ import { buildApp } from "./app";
 import { createAuth } from "./auth";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDatabase } from "./db/client";
-import { emailSenderFromConfig } from "./email";
+import { emailSenderFromConfig, emailsSettled } from "./email";
 
 loadDotEnv();
 const config = loadConfig();
@@ -19,6 +19,7 @@ async function shutdown(signal: NodeJS.Signals) {
   shuttingDown = true;
   app.log.info({ signal }, "shutting down");
   await app.close();
+  await emailsSettled(); // queued emails may still need the database (send throttle)
   await pool.end();
   process.exit(0);
 }

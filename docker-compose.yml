@@ -49,6 +49,10 @@ services:
       EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-console}
       EMAIL_FROM: ${EMAIL_FROM:-Task Planner <no-reply@localhost>}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      # nginx (the web service) is the one proxy in front; it appends the client address.
+      # Port 3000 is also published for local debugging: don't publish it in a real deployment,
+      # since a direct caller could then claim any address.
+      TRUST_PROXY: "1"
     ports:
       - "3000:3000"
     depends_on:

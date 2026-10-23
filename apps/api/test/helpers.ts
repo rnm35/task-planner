@@ -1,10 +1,10 @@
 import type { WorkspaceRole } from "@taskplanner/shared";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeEach, inject } from "vitest";
-import { buildApp, type App } from "../src/app";
-import { createAuth, type Auth, type AuthConfig } from "../src/auth";
+import { buildApp, type App, type AppOptions } from "../src/app";
+import { createAuth, type Auth } from "../src/auth";
 import { createDatabase, type Database } from "../src/db/client";
-import { captureEmailSender, type EmailMessage } from "../src/email";
+import { captureEmailSender, emailsSettled, type EmailMessage } from "../src/email";
 import { memberships, users, workspaces } from "../src/db/schema";
 import type { ActorResolver } from "../src/http/actor";
 
@@ -21,13 +21,17 @@ const testResolver: ActorResolver = async (request) => {
 };
 
 export const TEST_APP_ORIGIN = "http://app.test";
-export function testConfig(overrides: Partial<AuthConfig> = {}) {
+export function testConfig(overrides: Partial<AppOptions["config"]> = {}): AppOptions["config"] {
   return {
     NODE_ENV: "test" as const,
     LOG_LEVEL: "silent" as const,
     CORS_ORIGINS: ["http://allowed.test"],
     AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
     APP_ORIGIN: TEST_APP_ORIGIN,
+    // Tests make many requests from one address; rate-limit.test.ts turns the limits back on.
+    RATE_LIMIT_ENABLED: false,
+    API_RATE_LIMIT_PER_MINUTE: 300,
+    TRUST_PROXY: false,
     ...overrides,
   };
 }
@@ -41,18 +45,22 @@ export interface TestContext {
 }
 
 /** One app + pool per test file; every table and the email outbox are emptied before each test. */
-export function setupIntegration(options: { sessions?: boolean } = {}): TestContext {
+export function setupIntegration(
+  options: { sessions?: boolean; config?: Partial<AppOptions["config"]> } = {},
+): TestContext {
   const context = {} as TestContext;
   const outbox = captureEmailSender();
   context.emails = outbox.sent;
   let initialised: Promise<void> | undefined;
 
   beforeEach(async () => {
+    // Let the previous test's background emails finish before emptying the tables they touch.
+    await emailsSettled();
     outbox.sent.length = 0;
     initialised ??= (async () => {
       // Enough connections for tests that hold locks while several requests wait on them.
       context.database = createDatabase(inject("databaseUrl"), { max: 8 });
-      const config = testConfig();
+      const config = testConfig(options.config);
       context.auth = createAuth(context.database.db, config, outbox);
       context.app = await buildApp({
         config,
@@ -64,7 +72,7 @@ export function setupIntegration(options: { sessions?: boolean } = {}): TestCont
     })();
     await initialised;
     await context.database.db.execute(
-      sql`truncate table tasks, boards, memberships, workspaces, sessions, accounts, verifications, two_factors, users restart identity cascade`,
+      sql`truncate table tasks, boards, invites, memberships, workspaces, sessions, accounts, verifications, two_factors, users, rate_limits, sign_in_throttles, email_send_log restart identity cascade`,
     );
   });
 

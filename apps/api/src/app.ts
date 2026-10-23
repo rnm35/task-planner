@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
 import swagger from "@fastify/swagger";
 import scalar from "@scalar/fastify-api-reference";
-import Fastify, { LogController, type FastifyServerOptions } from "fastify";
+import Fastify, { LogController, type FastifyInstance, type FastifyServerOptions } from "fastify";
 import {
   jsonSchemaTransform,
   jsonSchemaTransformObject,
@@ -14,6 +16,7 @@ import {
 import { trustedOrigins, type Auth, type AuthConfig } from "./auth";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
+import { AppError } from "./errors";
 import { sessionResolver, type ActorResolver } from "./http/actor";
 import { rejectCrossSiteRequests } from "./http/csrf";
 import { registerErrorHandling } from "./http/error-handler";
@@ -27,7 +30,7 @@ import { workspaceRoutes } from "./http/routes/workspaces";
 import { createServices } from "./services";
 
 export interface AppOptions {
-  config: Pick<Config, "LOG_LEVEL"> & AuthConfig;
+  config: Pick<Config, "LOG_LEVEL" | "TRUST_PROXY" | "API_RATE_LIMIT_PER_MINUTE"> & AuthConfig;
   db: Db;
   auth: Auth;
   /** Defaults to the session cookie. Tests may substitute their own way of naming the caller. */
@@ -87,6 +90,8 @@ export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
     }),
     // Largest legitimate body is a task with a 5,000-character description.
     bodyLimit: 64 * 1024,
+    // Which X-Forwarded-For hops to believe when working out request.ip (see config.ts).
+    trustProxy: trustProxyOption(config.TRUST_PROXY),
   }).withTypeProvider<ZodTypeProvider>();
 
   // Request validation and response serialisation both use the Zod schemas from packages/shared.
@@ -98,6 +103,13 @@ export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
   app.addHook("onSend", async (request, reply) => {
     reply.header("x-request-id", request.id);
   });
+
+  /*
+   * Standard security headers (nosniff, frame-ancestors via X-Frame-Options, HSTS, no referrer
+   * leakage, ...). The API serves JSON, so a Content-Security-Policy would only matter for the
+   * docs page, whose bundled script it would block; the web app's CSP is set by nginx.
+   */
+  await app.register(helmet, { contentSecurityPolicy: false });
 
   // Same-origin by default (the web app proxies /api); cross-origin only for listed origins.
   await app.register(cors, {
@@ -138,7 +150,10 @@ export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
   const services = createServices(db, { appOrigin: config.APP_ORIGIN });
   await app.register(
     async (api) => {
-      // Order matters: reject cross-site writes before doing any session lookup.
+      // Order matters: shed floods first, then reject cross-site writes, and only then do the
+      // session lookup (a database query) for what is left.
+      if (config.RATE_LIMIT_ENABLED)
+        await registerApiRateLimit(api, config.API_RATE_LIMIT_PER_MINUTE);
       rejectCrossSiteRequests(api, trustedOrigins(config));
       requireActor(api, resolveActor ?? sessionResolver(auth));
       await api.register(meRoutes, { services });
@@ -153,3 +168,27 @@ export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
 }
 
 export type App = Awaited<ReturnType<typeof buildApp>>;
+
+/** A hop count means "trust the nearest n proxies", which Fastify's types only take as a function. */
+function trustProxyOption(value: Config["TRUST_PROXY"]) {
+  return typeof value === "number" ? (_address: string, hop: number) => hop < value : value;
+}
+
+/*
+ * A per-IP ceiling on the JSON API: a guard against floods and runaway clients, not against
+ * password guessing (the auth endpoints have their own, stricter limits). Counts are kept in
+ * memory, so each API instance counts separately; with N instances behind a load balancer the
+ * effective limit is up to N times this. Fine for a flood guard; a shared store (Redis) would be
+ * the next step if it needed to be exact.
+ */
+async function registerApiRateLimit(api: FastifyInstance, perMinute: number) {
+  await api.register(rateLimit, {
+    global: false, // installed below as the scope's first hook, so it runs before auth
+    max: perMinute,
+    timeWindow: 60_000,
+    // Keyed by request.ip, which respects TRUST_PROXY.
+    errorResponseBuilder: (_request, context) =>
+      new AppError(429, "RATE_LIMITED", `Too many requests. Try again in ${context.after}.`),
+  });
+  api.addHook("onRequest", api.rateLimit());
+}

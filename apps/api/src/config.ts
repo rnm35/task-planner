@@ -37,6 +37,30 @@ const configSchema = z.object({
   EMAIL_TRANSPORT: z.enum(["console", "resend"]).default("console"),
   /** Sender address, e.g. "Task Planner <no-reply@tasks.example.com>" (a domain verified in Resend). */
   EMAIL_FROM: z.string().min(3).default("Task Planner <no-reply@localhost>"),
+  /**
+   * Request limits (sign-in, sign-up, resets, MFA codes, the API). On by default; tests turn
+   * them off except in the tests that check them.
+   */
+  RATE_LIMIT_ENABLED: z.stringbool().default(true),
+  /** Requests per minute per client IP for the /api/v1 routes. */
+  API_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(300),
+  /**
+   * Which proxies may tell us the client's IP (X-Forwarded-For). "false" (default): none, use
+   * the connection's address. "true": trust any (only behind a proxy that overwrites the header).
+   * A number: trust that many hops. Otherwise a comma-separated list of IPs/CIDRs.
+   */
+  TRUST_PROXY: z
+    .string()
+    .default("false")
+    .transform((value): boolean | number | string[] => {
+      if (value === "false" || value === "") return false;
+      if (value === "true") return true;
+      if (/^\d+$/.test(value)) return Number(value);
+      return value
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+    }),
   // An empty value (e.g. `RESEND_API_KEY=` in a compose file) counts as unset.
   RESEND_API_KEY: z
     .string()

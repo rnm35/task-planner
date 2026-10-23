@@ -9,7 +9,8 @@ production-grade, multi-user app. The original version is the first commit in th
 > **Status:** the foundation rebuild is complete, and **accounts** have landed: email +
 > password with email verification, password reset, and two-step verification (TOTP). The data
 > model and API are multi-tenant: shared workspaces with owner/editor/viewer roles and invite
-> links, with authorisation on every request. Rate limiting is next. Nothing is deployed yet.
+> links, with authorisation on every request, and abuse limits on sign-in and email. Nothing is
+> deployed yet.
 
 ---
 
@@ -84,6 +85,16 @@ tiers.
   gets an email instead. Reset tokens are random, single use, expire after an hour, and are
   stored hashed. Emails go out in the background (a console transport prints them locally;
   Resend in production), and user-supplied text in them is HTML-escaped.
+- **Abuse limits.** Per-IP limits on the auth endpoints (e.g. 10 sign-in attempts a minute),
+  counted in PostgreSQL so all API instances share them. Per-account backoff for password
+  guessing spread across many IPs: after 5 wrong passwords, sign-in for that address pauses for
+  1 minute, doubling up to 15 (a password reset lifts it; unknown addresses behave the same, so
+  nothing is revealed). At most one verification/reset email per address per minute, claimed with
+  a single atomic upsert. A per-IP ceiling on the JSON API runs before any session lookup. The
+  client IP comes from the connection unless a trusted proxy is configured (`TRUST_PROXY`), so a
+  forged `X-Forwarded-For` can't dodge the limits.
+- **Security headers.** helmet on the API; nginx serves the web app with a Content-Security-Policy
+  that allows scripts only from its own origin (no inline scripts), and forbids framing.
 - **CSRF.** Three layers: SameSite=Lax cookies; every cookie-carrying POST/PATCH/DELETE must
   have an `Origin` (or `Referer`) from the app's own origin; and bodies must be JSON, which
   HTML forms can't send and cross-site scripts can't send without a CORS preflight we refuse.
@@ -213,11 +224,11 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | Package           | Tests                                                       |
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 61 unit (schemas, permissions, date helpers in 5 timezones) |
-| `apps/web`        | 19 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 56 unit + 236 integration against a real PostgreSQL         |
+| `apps/web`        | 23 unit (API client, sorting without mutation, form ↔ API)  |
+| `apps/api`        | 59 unit + 252 integration against a real PostgreSQL         |
 
-372 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 64 s, almost all of it in the API
+395 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 72 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -230,13 +241,16 @@ codes. Email tests read links out of an in-memory outbox and follow them: verifi
 only, tampered, expired), enumeration-safe sign-up and reset, single-use and expiring reset
 tokens, and open-redirect checks. Workspace tests cover roles, the last-owner rule and invites,
 including two race conditions forced deterministically by holding row locks from a second
-connection. They start a throwaway embedded
+connection. Abuse-limit tests switch the limits on and check the 429s, the per-account backoff
+schedule, a forged `X-Forwarded-For`, a trusted proxy, and five parallel reset requests sending
+one email. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
 ## Limitations and roadmap
 
-- No rate limiting or passkeys yet (rate limiting is next). Until it lands, the "resend link"
-  and "reset password" endpoints can be used to send many emails to one address.
+- No passkeys yet.
+- The JSON API's per-IP limit is counted in memory, so each API instance counts separately (the
+  auth limits are shared through PostgreSQL).
 - Invites are shareable links only; they aren't emailed yet.
 - Email delivery through Resend is implemented and unit-tested against a mocked API, but hasn't
   been run against a real Resend account yet.

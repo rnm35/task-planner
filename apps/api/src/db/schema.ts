@@ -1,6 +1,7 @@
 import { INVITE_ROLES, TASK_PRIORITIES, TASK_STATUSES, WORKSPACE_ROLES } from "@taskplanner/shared";
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -145,6 +146,41 @@ export const twoFactors = pgTable(
   },
   // One MFA record per user.
   (t) => [uniqueIndex("two_factors_user_id_key").on(t.userId)],
+);
+
+/*
+ * Abuse limits. All three live in Postgres rather than process memory, so every API instance
+ * sees the same counts and a restart doesn't reset them.
+ *
+ * - rate_limits: Better Auth's per-IP, per-endpoint request counters (key = "ip|path").
+ * - sign_in_throttles: consecutive failed passwords per email address, for backoff. Keyed by
+ *   the address typed (lower-cased), whether or not an account exists, so the throttle itself
+ *   can't be used to find out which addresses are registered.
+ * - email_send_log: when each kind of email last went to each address, to cap sends per
+ *   recipient however many IPs ask (stops "email bombing" someone via reset/verify requests).
+ */
+export const rateLimits = pgTable("rate_limits", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull().unique(),
+  count: integer("count").notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
+
+export const signInThrottles = pgTable("sign_in_throttles", {
+  email: text("email").primaryKey(),
+  failures: integer("failures").notNull().default(0),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  updatedAt: updatedAt(),
+});
+
+export const emailSendLog = pgTable(
+  "email_send_log",
+  {
+    recipient: text("recipient").notNull(),
+    kind: text("kind").notNull(),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.recipient, t.kind] })],
 );
 
 export const verifications = pgTable(

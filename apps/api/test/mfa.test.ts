@@ -305,7 +305,7 @@ describe("password reset with MFA on", () => {
   it("doesn't bypass MFA: the new password still needs a code", async () => {
     const { totp } = await enrolledUser();
     await post("/api/auth/request-password-reset", { email: EMAIL, redirectTo: "/reset-password" });
-    const redirect = await followLink(linkIn(lastEmailTo(EMAIL, "Reset")));
+    const redirect = await followLink(linkIn(await lastEmailTo(EMAIL, "Reset")));
     const token = new URL(redirect.headers.location as string, "http://app.test").searchParams.get(
       "token",
     );

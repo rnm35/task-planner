@@ -79,18 +79,41 @@ export function captureEmailSender(): EmailSender & { sent: EmailMessage[] } {
   };
 }
 
+const inFlight = new Set<Promise<void>>();
+
 /**
  * Sends without making the caller wait. Auth endpoints must answer in the same time whether or
  * not an email goes out (e.g. password reset for an existing vs unknown address), and a slow or
  * failing provider must not break sign-up. Failures are logged instead.
+ *
+ * `shouldSend`, if given, runs first (also in the background) and can veto the send; the
+ * per-recipient throttle uses it.
  */
-export function deliverInBackground(sender: EmailSender, message: EmailMessage): void {
-  sender.send(message).catch((error: unknown) => {
-    console.error(
-      `Failed to send "${message.subject}" email:`,
-      error instanceof Error ? error.message : error,
-    );
-  });
+export function deliverInBackground(
+  sender: EmailSender,
+  message: EmailMessage,
+  shouldSend?: () => Promise<boolean>,
+): void {
+  const delivery = (async () => {
+    if (shouldSend && !(await shouldSend())) return;
+    await sender.send(message);
+  })()
+    .catch((error: unknown) => {
+      console.error(
+        `Failed to send "${message.subject}" email:`,
+        error instanceof Error ? error.message : error,
+      );
+    })
+    .finally(() => inFlight.delete(delivery));
+  inFlight.add(delivery);
+}
+
+/**
+ * Resolves once every email queued so far has been sent or has failed. Shutdown waits on it so a
+ * deploy doesn't drop a password-reset email; tests wait on it before reading the outbox.
+ */
+export async function emailsSettled(): Promise<void> {
+  while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
 }
 
 /** The sender the configuration asks for (see EMAIL_TRANSPORT in config.ts). */

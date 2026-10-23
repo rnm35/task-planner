@@ -30,7 +30,7 @@ describe("sign-up", () => {
     // No session until the email address is confirmed.
     expect(response.cookies.find((c) => c.name === SESSION_COOKIE)).toBeUndefined();
 
-    const verified = await followLink(linkIn(lastEmailTo("ada@example.test")));
+    const verified = await followLink(linkIn(await lastEmailTo("ada@example.test")));
     const cookie = verified.cookies.find((c) => c.name === SESSION_COOKIE);
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Lax", path: "/" });
     expect(cookie?.maxAge).toBe(60 * 60 * 24 * 7);
