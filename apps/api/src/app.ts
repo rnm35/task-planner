@@ -145,7 +145,7 @@ export async function buildApp({ config, db, auth, resolveActor }: AppOptions) {
   await app.register(scalar, { routePrefix: "/api/docs" });
 
   await app.register(healthRoutes, { db });
-  await app.register(authRoutes, { auth });
+  await app.register(authRoutes, { auth, trustedOrigins: trustedOrigins(config) });
 
   const services = createServices(db, { appOrigin: config.APP_ORIGIN });
   await app.register(

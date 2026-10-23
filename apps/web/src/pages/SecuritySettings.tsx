@@ -30,6 +30,27 @@ export default function SecuritySettingsPage() {
 
   const refreshMe = () => queryClient.invalidateQueries({ queryKey: queryKeys.me });
 
+  // Demo accounts have no password, so there is nothing to protect with a second step (the
+  // server refuses these requests for them too).
+  if (me.data?.user.demoExpiresAt) {
+    return (
+      <div className="flex flex-col">
+        <AppHeader title="Security" />
+        <main className="p-4 lg:p-6">
+          <Card className="max-w-2xl">
+            <CardHeader>
+              <CardTitle className="text-lg lg:text-xl">Not available in the demo</CardTitle>
+              <CardDescription>
+                Demo accounts have no password, so two-step verification can&apos;t be set up.
+                Create your own account to try it.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col">
       <AppHeader title="Security" />

@@ -36,6 +36,13 @@
       "when": 1792760361321,
       "tag": "0004_abuse_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1792761699091,
+      "tag": "0005_demo_accounts",
+      "breakpoints": true
     }
   ]
 }

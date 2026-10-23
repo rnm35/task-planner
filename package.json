@@ -17,6 +17,7 @@
     "db:generate": "pnpm --filter @taskplanner/api db:generate",
     "db:migrate": "pnpm --filter @taskplanner/api db:migrate",
     "db:seed": "pnpm --filter @taskplanner/api db:seed",
+    "db:cleanup": "pnpm --filter @taskplanner/api db:cleanup",
     "db:local": "pnpm --filter @taskplanner/api db:local"
   },
   "devDependencies": {

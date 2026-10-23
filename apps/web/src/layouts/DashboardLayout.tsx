@@ -1,4 +1,5 @@
 import { Navigate, Outlet } from "react-router";
+import DemoBanner from "@/components/custom/demo-banner";
 import NewWorkspaceDialog from "@/components/custom/new-workspace-dialog";
 import Sidebar from "@/components/custom/sidebar";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,10 @@ export default function DashboardLayout() {
   return (
     <div className="grid min-h-screen w-full md:grid-cols-[220px_1fr] lg:grid-cols-[280px_1fr]">
       <Sidebar />
-      <Outlet />
+      <div className="flex min-w-0 flex-col">
+        <DemoBanner />
+        <Outlet />
+      </div>
     </div>
   );
 }

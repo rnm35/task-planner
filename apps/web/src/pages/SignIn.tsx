@@ -13,6 +13,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
+import TryDemoButton from "@/components/custom/try-demo-button";
 import { Input } from "@/components/ui/input";
 import { authClient, authErrorMessage, EMAIL_VERIFIED_PATH } from "@/lib/auth-client";
 import AuthLayout from "./auth-layout";
@@ -103,6 +104,12 @@ export default function SignInPage() {
           </p>
         </form>
       </Form>
+      <div className="my-4 flex items-center gap-3 text-xs uppercase text-muted-foreground">
+        <span className="h-px flex-1 bg-border" />
+        or
+        <span className="h-px flex-1 bg-border" />
+      </div>
+      <TryDemoButton />
     </AuthLayout>
   );
 }

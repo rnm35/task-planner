@@ -13,6 +13,7 @@ await build({
     server: "src/server.ts",
     migrate: "src/db/migrate.ts",
     seed: "src/db/seed.ts",
+    cleanup: "src/db/cleanup.ts",
   },
   outdir: "dist",
   bundle: true,

@@ -220,6 +220,20 @@ describe("CSRF", () => {
     expect((await me(cookie)).statusCode).toBe(200);
   });
 
+  it("blocks a cross-site sign-in even without cookies (login CSRF)", async () => {
+    await newUser();
+    for (const headers of [{ origin: "https://evil.example" }, {}]) {
+      const response = await ctx.app.inject({
+        method: "POST",
+        url: "/api/auth/sign-in/email",
+        headers,
+        payload: { email: "ada@example.test", password: PASSWORD },
+      });
+      expect(response.statusCode).toBe(403);
+      expect(response.cookies.find((c) => c.name === SESSION_COOKIE)).toBeUndefined();
+    }
+  });
+
   it("rejects form-encoded bodies (HTML forms can't send JSON)", async () => {
     const cookie = await newUser();
     const workspaceId = (await me(cookie)).json<MeResponse>().workspaces[0]!.id;

@@ -64,6 +64,20 @@ describe("auth endpoint limits (per IP, stored in Postgres)", () => {
   });
 });
 
+describe("demo limit", () => {
+  it("allows 10 demo accounts an hour per address", async () => {
+    const startDemo = () =>
+      ctx.app.inject({
+        method: "POST",
+        url: "/api/auth/demo/start",
+        remoteAddress: "192.0.2.5",
+        headers: sameSite,
+      });
+    for (let i = 0; i < 10; i++) expect((await startDemo()).statusCode).toBe(200);
+    expect((await startDemo()).statusCode).toBe(429);
+  });
+});
+
 describe("API limit (per IP, in memory)", () => {
   const meFrom = (ip: string) =>
     ctx.app.inject({ method: "GET", url: "/api/v1/me", remoteAddress: ip });

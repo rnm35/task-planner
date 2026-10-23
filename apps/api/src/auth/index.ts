@@ -1,7 +1,7 @@
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, signUpBodySchema } from "@taskplanner/shared";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { twoFactor } from "better-auth/plugins";
 import type { Config } from "../config";
 import type { Db } from "../db/client";
@@ -20,6 +20,7 @@ import {
   signInPausedFor,
 } from "../repositories/abuse";
 import { createPersonalWorkspace } from "../repositories/workspaces";
+import { demoAccounts, isDemoEmail } from "./demo";
 import { hashPassword, verifyPassword } from "./password";
 
 export type AuthConfig = Pick<
@@ -56,10 +57,13 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
   // Emails anyone can trigger for an address (verification, reset, "you already have an
   // account") are throttled per address, so these endpoints can't be used to flood an inbox.
   // The check runs in the background with the send, so response timing doesn't reveal it.
-  const sendThrottled = (kind: string, message: EmailMessage) =>
+  // Demo addresses (auth/demo.ts) have no inbox, so nothing is ever sent to them.
+  const sendThrottled = (kind: string, message: EmailMessage) => {
+    if (isDemoEmail(message.to)) return;
     deliverInBackground(email, message, () =>
       claimEmailSlot(db, message.to, kind, EMAIL_RESEND_INTERVAL_SECONDS),
     );
+  };
 
   return betterAuth({
     appName: "Task Planner",
@@ -104,6 +108,8 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
         twoFactorCookieMaxAge: 10 * 60,
         accountLockout: { enabled: true, maxFailedAttempts: 10, durationSeconds: 15 * 60 },
       }),
+      // "Try the demo": throwaway accounts with sample boards (see auth/demo.ts).
+      demoAccounts(db),
     ],
 
     user: {
@@ -225,6 +231,23 @@ export function createAuth(db: Db, config: AuthConfig, email: EmailSender) {
               message: result.error.issues[0]?.message ?? "Invalid sign-up details",
             });
           }
+          // The demo domain is reserved for demo accounts.
+          if (isDemoEmail(result.data.email)) {
+            throw new APIError("BAD_REQUEST", { message: "Please use a real email address" });
+          }
+        }
+
+        // Demo accounts have no password and no inbox. Credential changes would fail for lack
+        // of a password anyway; refusing them up front gives a clear answer and doesn't depend
+        // on that.
+        if (DEMO_BLOCKED_PATHS.some((prefix) => ctx.path.startsWith(prefix))) {
+          const session = await getSessionFromCtx<{ demoExpiresAt?: Date | null }>(ctx);
+          if (session?.user.demoExpiresAt) {
+            throw new APIError("FORBIDDEN", {
+              code: "DEMO_ACCOUNT",
+              message: "Demo accounts can't change sign-in settings. Create an account to do that.",
+            });
+          }
         }
 
         // Per-account backoff (auth/backoff.ts): while paused, refuse every attempt, right or
@@ -287,3 +310,6 @@ function formatWait(seconds: number): string {
   const minutes = Math.ceil(seconds / 60);
   return minutes <= 1 ? "a minute" : `${minutes} minutes`;
 }
+
+/** Endpoints a demo account may not use: they set up passwords, emails or second factors. */
+const DEMO_BLOCKED_PATHS = ["/change-password", "/change-email", "/two-factor/", "/delete-user"];

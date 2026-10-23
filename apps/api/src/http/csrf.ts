@@ -16,7 +16,7 @@ import { ForbiddenError } from "../errors";
  *    send JSON, and a cross-site fetch() with JSON triggers a CORS preflight, which our CORS
  *    allowlist refuses.
  *
- * Better Auth applies the same origin rule to its own /api/auth endpoints. Safe methods (GET,
+ * The /api/auth routes apply the origin rule to every POST (http/routes/auth.ts). Safe methods (GET,
  * HEAD, OPTIONS) must not change state, so they are not checked.
  */
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -33,8 +33,21 @@ export function isCrossSiteRequest(
   if (SAFE_METHODS.has(method.toUpperCase())) return false;
   // Without cookies there are no ambient credentials to abuse (and the request will get a 401).
   if (!headers.cookie) return false;
-  const origin = headers.origin ?? originOf(headers.referer);
-  return !origin || origin === "null" || !trustedOrigins.includes(origin);
+  return !comesFromTrustedOrigin(headers, trustedOrigins);
+}
+
+/**
+ * Whether the browser says the request comes from one of our origins (Origin, or Referer as a
+ * fallback). The auth routes require it on every POST, with or without cookies, because those
+ * requests can *create* a session: a cross-site page must not sign a visitor in to an account of
+ * its choosing (login CSRF).
+ */
+export function comesFromTrustedOrigin(
+  headers: { origin?: string | null | undefined; referer?: string | null | undefined },
+  trustedOrigins: readonly string[],
+): boolean {
+  const origin = headers.origin ?? originOf(headers.referer ?? undefined);
+  return !!origin && origin !== "null" && trustedOrigins.includes(origin);
 }
 
 function originOf(url: string | undefined): string | undefined {

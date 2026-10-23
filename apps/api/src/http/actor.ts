@@ -25,6 +25,13 @@ export function sessionResolver(auth: Auth): ActorResolver {
     });
     const cookies = headers.getSetCookie();
     if (cookies.length > 0) reply.header("set-cookie", cookies);
-    return response ? { userId: response.user.id } : null;
+    if (!response) return null;
+    // A demo account stops working at its expiry, even if cleanup hasn't deleted it yet.
+    if (isExpiredDemo(response.user.demoExpiresAt)) return null;
+    return { userId: response.user.id };
   };
+}
+
+function isExpiredDemo(demoExpiresAt: Date | string | null | undefined): boolean {
+  return demoExpiresAt != null && new Date(demoExpiresAt).getTime() <= Date.now();
 }

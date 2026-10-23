@@ -9,13 +9,15 @@ production-grade, multi-user app. The original version is the first commit in th
 > **Status:** the foundation rebuild is complete, and **accounts** have landed: email +
 > password with email verification, password reset, and two-step verification (TOTP). The data
 > model and API are multi-tenant: shared workspaces with owner/editor/viewer roles and invite
-> links, with authorisation on every request, and abuse limits on sign-in and email. Nothing is
-> deployed yet.
+> links, with authorisation on every request, and abuse limits on sign-in and email. A "Try the
+> demo" button gives each visitor a throwaway account. Nothing is deployed yet.
 
 ---
 
 ## Features (implemented and tested)
 
+- **Try the demo**: one click on the sign-in page creates a private, temporary account with sample
+  boards (no sign-up, no email). It is deleted after 24 hours; a banner says when.
 - **Accounts**: sign up with name, email and password, then confirm the address from the
   emailed link (you get your own workspace). Sign in, sign out, and **sign out of all devices**.
 - **Password reset** by emailed link (single use, 1 hour). It signs out every device and sends a
@@ -93,10 +95,18 @@ tiers.
   a single atomic upsert. A per-IP ceiling on the JSON API runs before any session lookup. The
   client IP comes from the connection unless a trusted proxy is configured (`TRUST_PROXY`), so a
   forged `X-Forwarded-For` can't dodge the limits.
+- **Demo accounts.** One shared demo login could be broken for everyone (change its password,
+  turn on MFA) and visitors would see each other's changes, so each visitor gets their own
+  account instead. It has an address on a reserved `.invalid` domain and no password, so the
+  only way in is the session cookie set when it is created; credential changes are refused. The
+  account and its session expire after 24 hours, and expired accounts and the workspaces they
+  leave without an owner are deleted (on each new demo and by `pnpm db:cleanup`). Limits: 10
+  demos per IP per hour and 500 live demo accounts.
 - **Security headers.** helmet on the API; nginx serves the web app with a Content-Security-Policy
   that allows scripts only from its own origin (no inline scripts), and forbids framing.
 - **CSRF.** Three layers: SameSite=Lax cookies; every cookie-carrying POST/PATCH/DELETE must
-  have an `Origin` (or `Referer`) from the app's own origin; and bodies must be JSON, which
+  have an `Origin` (or `Referer`) from the app's own origin (for `/api/auth` POSTs, with or
+  without cookies, which also stops login CSRF); and bodies must be JSON, which
   HTML forms can't send and cross-site scripts can't send without a CORS preflight we refuse.
 - **Tenancy and authorisation.** `users ──< memberships >── workspaces ──< boards ──< tasks`.
   Every service method loads the target _together with the caller's role_ and calls
@@ -131,7 +141,7 @@ Authentication endpoints are served by Better Auth under `/api/auth` (`POST /sig
 `/sign-in/email`, `/sign-out`, `/revoke-sessions`, `/send-verification-email`,
 `/request-password-reset`, `/reset-password`, `/two-factor/enable`, `/two-factor/verify-totp`,
 `/two-factor/verify-backup-code`, `/two-factor/generate-backup-codes`, `/two-factor/disable`;
-`GET /get-session`, `/verify-email`, `/reset-password/:token`). Every `/api/v1` endpoint
+`GET /get-session`, `/verify-email`, `/reset-password/:token`), plus `POST /demo/start`. Every `/api/v1` endpoint
 requires a session cookie (401 otherwise).
 
 Base URL `/api/v1`. Interactive docs: `http://localhost:3000/api/docs/` (OpenAPI JSON at
@@ -198,8 +208,8 @@ pnpm dev
 ```
 
 Open http://localhost:5173 and create an account (the confirmation email, with its link, is
-printed in the `pnpm dev` terminal), or sign in as `demo@taskplanner.local` with your
-`DEMO_USER_PASSWORD`. The Vite dev server proxies `/api` to the API on port 3000, so the
+printed in the `pnpm dev` terminal), click **Try the demo**, or sign in as
+`demo@taskplanner.local` with your `DEMO_USER_PASSWORD`. The Vite dev server proxies `/api` to the API on port 3000, so the
 session cookie is same-origin. `pnpm db:seed` gives the demo user the original sample data
 (2 boards, 20 tasks, due May–June 2024) and can be re-run to reset it.
 
@@ -217,6 +227,7 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | `pnpm test`                        | All unit and integration tests                     |
 | `pnpm db:generate --name <change>` | New SQL migration from `apps/api/src/db/schema.ts` |
 | `pnpm db:migrate` / `pnpm db:seed` | Apply migrations / load (or reset) demo data       |
+| `pnpm db:cleanup`                  | Delete expired demo accounts and old limit records |
 | `pnpm db:local`                    | Local PostgreSQL without Docker                    |
 
 ## Testing
@@ -225,10 +236,10 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 61 unit (schemas, permissions, date helpers in 5 timezones) |
 | `apps/web`        | 23 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 59 unit + 252 integration against a real PostgreSQL         |
+| `apps/api`        | 62 unit + 267 integration against a real PostgreSQL         |
 
-395 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 72 s, almost all of it in the API
+413 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
+PostgreSQL 18.4 (23 Oct 2026). The full run took about 76 s, almost all of it in the API
 integration tests.
 
 Integration tests go through HTTP (`fastify.inject`) and the real SQL. They cover every endpoint,
@@ -243,12 +254,15 @@ tokens, and open-redirect checks. Workspace tests cover roles, the last-owner ru
 including two race conditions forced deterministically by holding row locks from a second
 connection. Abuse-limit tests switch the limits on and check the 429s, the per-account backoff
 schedule, a forged `X-Forwarded-For`, a trusted proxy, and five parallel reset requests sending
-one email. They start a throwaway embedded
+one email. Demo tests cover isolation between visitors, the expiry, what a demo account may
+not do, and that cleanup deletes only demo data. They start a throwaway embedded
 PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI service container).
 
 ## Limitations and roadmap
 
 - No passkeys yet.
+- Nothing schedules `pnpm db:cleanup` yet (it is meant to run nightly once deployed). Until then,
+  expired demo accounts are refused at once and deleted whenever a new demo starts.
 - The JSON API's per-IP limit is counted in memory, so each API instance counts separately (the
   auth limits are shared through PostgreSQL).
 - Invites are shareable links only; they aren't emailed yet.

@@ -42,7 +42,10 @@ export class WorkspaceService {
     // The actor resolver found this user moments ago; it can only vanish if deleted concurrently.
     if (!user) throw new UnauthenticatedError();
     const workspaces = await workspacesRepo.listWorkspacesForUser(this.db, actor.userId);
-    return { user, workspaces };
+    return {
+      user: { ...user, demoExpiresAt: user.demoExpiresAt?.toISOString() ?? null },
+      workspaces,
+    };
   }
 
   async create(actor: Actor, body: CreateWorkspaceBody): Promise<WorkspaceMembership> {

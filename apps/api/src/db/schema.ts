@@ -56,11 +56,17 @@ export const users = pgTable(
     image: text("image"),
     // True only once the user has confirmed a TOTP code (see two_factors below).
     twoFactorEnabled: boolean("two_factor_enabled").notNull().default(false),
+    // Set only for "Try the demo" accounts: when the account (and its data) is deleted.
+    demoExpiresAt: timestamp("demo_expires_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex("users_email_lower_key").on(sql`lower(${t.email})`),
+    // The cleanup job finds expired demo accounts without scanning real ones.
+    index("users_demo_expires_at_idx")
+      .on(t.demoExpiresAt)
+      .where(sql`${t.demoExpiresAt} is not null`),
     check("users_email_check", sql`char_length(${t.email}) between 3 and 320`),
     check("users_display_name_check", sql`char_length(${t.displayName}) between 1 and 100`),
   ],

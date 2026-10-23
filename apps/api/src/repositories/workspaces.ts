@@ -15,6 +15,7 @@ export async function findUser(db: DbOrTx, userId: string) {
       email: users.email,
       displayName: users.displayName,
       twoFactorEnabled: users.twoFactorEnabled,
+      demoExpiresAt: users.demoExpiresAt,
     })
     .from(users)
     .where(eq(users.id, userId));

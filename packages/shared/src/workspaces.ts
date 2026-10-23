@@ -8,6 +8,8 @@ export const userSchema = z
     displayName: z.string(),
     /** Whether sign-in requires a second factor (TOTP or a recovery code). */
     twoFactorEnabled: z.boolean(),
+    /** For a "Try the demo" account, when it is deleted; null for a real account. */
+    demoExpiresAt: timestampSchema.nullable(),
   })
   .meta({ id: "User" });
 export type User = z.infer<typeof userSchema>;
