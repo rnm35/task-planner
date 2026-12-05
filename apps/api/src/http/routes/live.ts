@@ -60,6 +60,12 @@ export const liveRoutes: FastifyPluginAsyncZod<LiveOptions> = async (app, option
       const actor = actorOf(request);
       const { boardId } = request.params;
       const board = await services.boards.get(actor, boardId);
+      // The socket may have closed during that lookup, and its "close" event has then already
+      // fired, unheard: the handler below isn't attached yet. Setting up now would leave a
+      // presence row nobody removes (this instance's heartbeat keeps it fresh), a hub entry and a
+      // ping timer. From here to `socket.on("close")` everything runs synchronously, so a close
+      // can't slip in between this check and that handler.
+      if (socket.readyState !== socket.OPEN) return;
 
       let alive = true;
       socket.on("pong", () => {
