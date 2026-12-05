@@ -165,7 +165,9 @@ tiers.
 - **Presence.** One row per open board connection in Postgres, announced with the same
   `NOTIFY` path, so every API instance shows the same viewers. Each instance refreshes its rows
   on a heartbeat; rows nobody refreshes (a crashed instance) stop counting after a minute and
-  are deleted.
+  are deleted. A connection that closes while it is still being set up (checking board access)
+  is dropped before any row is written; otherwise its row would never be removed, because its
+  own instance keeps refreshing it.
 - **Assignees.** One per task, and only a current member of the task's workspace (checked in the
   service, since a foreign key can't say "member of this workspace"). Removing a member clears
   their assignments in that workspace in the same transaction. The membership check takes a
@@ -298,22 +300,25 @@ the API on port 3000, so the session cookie is same-origin. `pnpm db:seed` gives
 (2 boards, 20 tasks, due May–June 2024) and can be re-run to reset it.
 
 The full stack also has Dockerfiles and a compose file (`docker compose up --build`: web on :8080,
-API on :3000, migrations run first). These have **not yet been run end to end**.
+API on :3000, migrations run first). CI starts this stack on every pull request, checks it
+through nginx and scans it (see CI and security checks).
 
 ## Scripts (repo root)
 
-| Command                            | Purpose                                            |
-| ---------------------------------- | -------------------------------------------------- |
-| `pnpm dev`                         | API (watch mode) + web dev server                  |
-| `pnpm build`                       | Build every package                                |
-| `pnpm lint` / `pnpm format:check`  | ESLint (type-aware) / Prettier                     |
-| `pnpm typecheck`                   | `tsc --noEmit` in every package                    |
-| `pnpm test`                        | All unit and integration tests                     |
-| `pnpm test:e2e`                    | Browser end-to-end tests (Playwright, Chromium)    |
-| `pnpm db:generate --name <change>` | New SQL migration from `apps/api/src/db/schema.ts` |
-| `pnpm db:migrate` / `pnpm db:seed` | Apply migrations / load (or reset) demo data       |
-| `pnpm db:cleanup`                  | Delete expired demo accounts and old limit records |
-| `pnpm db:local`                    | Local PostgreSQL without Docker                    |
+| Command                                     | Purpose                                            |
+| ------------------------------------------- | -------------------------------------------------- |
+| `pnpm dev`                                  | API (watch mode) + web dev server                  |
+| `pnpm build`                                | Build every package                                |
+| `pnpm lint` / `pnpm format:check`           | ESLint (type-aware) / Prettier                     |
+| `pnpm typecheck`                            | `tsc --noEmit` in every package                    |
+| `pnpm test`                                 | All unit and integration tests                     |
+| `pnpm test:coverage`                        | The same, with a coverage report per package       |
+| `pnpm test:e2e`                             | Browser end-to-end tests (Playwright, Chromium)    |
+| `pnpm --filter @taskplanner/web lighthouse` | Lighthouse on the production build (after `build`) |
+| `pnpm db:generate --name <change>`          | New SQL migration from `apps/api/src/db/schema.ts` |
+| `pnpm db:migrate` / `pnpm db:seed`          | Apply migrations / load (or reset) demo data       |
+| `pnpm db:cleanup`                           | Delete expired demo accounts and old limit records |
+| `pnpm db:local`                             | Local PostgreSQL without Docker                    |
 
 ## Testing
 
@@ -321,14 +326,30 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
 | `apps/web`        | 49 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 76 unit + 393 integration against a real PostgreSQL         |
+| `apps/api`        | 87 unit + 395 integration against a real PostgreSQL         |
 
-588 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 155 s, almost all of it in the API
-integration tests.
+601 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4). A full run takes
+about 2.5 minutes, almost all of it in the API integration tests.
+
+**Coverage** (`pnpm test:coverage`, Vitest with V8 coverage; 5 Dec 2026). Every source file
+counts, including files no test imports:
+
+| Package           | Lines | Branches | What it means                                                                                                                                              |
+| ----------------- | ----: | -------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/shared` |  100% |     100% | Mostly declarative schemas, so this is easier to reach than it looks                                                                                       |
+| `apps/api`        | 90.8% |    83.2% | Unit and integration tests together                                                                                                                        |
+| `apps/web`        | 10.8% |    12.1% | Unit tests only: the logic in `src/lib` is tested (36.9% of its lines); components and pages are covered by the browser tests, which this figure can't see |
+
+Most of the API's uncovered lines are start-up scripts (`server.ts`, `migrate.ts`) and the
+column definitions in `db/schema.ts`; the realtime listener's reconnect path is the main piece
+of logic not reached. Each package has thresholds just under these figures, so a change that
+lowers coverage fails the run.
 
 **End-to-end** (`pnpm test:e2e`, Playwright with Chromium; 9 tests, about 43 s including
-start-up, three consecutive passing runs on 23 Oct 2026). Playwright starts its own API on a
+start-up). On 5 Dec 2026 the two-browser test failed in 6 of 16 runs; the cause was a real
+presence bug (a connection closed during set-up was never removed; see Presence above), now
+fixed with a regression test. After the fix: the two-browser test passed 12 times in a row
+(`--repeat-each 12`), and the full suite passed. Playwright starts its own API on a
 throwaway database and its own web server, so it doesn't touch a running dev setup. The tests
 sign up and confirm an email through the pages, set up two-step verification and sign in with a
 code, try the demo, drag tasks with the mouse and move them with the keyboard (including into an
@@ -357,11 +378,97 @@ presence (including a crashed instance's viewers expiring). Assignee tests inclu
 someone while they are being removed from the workspace. Comment tests cover the permission
 rules and paging through comments that share a timestamp. Activity tests check what each
 change records, and that refused changes record nothing. AI tests use a stand-in provider (no
-network, no cost) and cover the spending limits, including many requests at once. MCP tests
+network, no cost) and cover the spending limits, including many requests at once; the Anthropic
+provider itself is tested by giving the real SDK canned HTTP responses (refusals, answers cut
+off, rate limits, outages, unreachable network). MCP tests
 connect with the official MCP client over HTTP and check token limits against every tool. Demo tests cover isolation between
 visitors, the expiry, what a demo account may not do, and that cleanup deletes only demo data.
-They start a throwaway embedded PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI
-service container).
+They start a throwaway embedded PostgreSQL, or use `TEST_DATABASE_URL` if set (as CI does,
+with a PostgreSQL service container; that path was also run locally against a separately
+started server: all 394 passed in 3 of 4 runs; one run had a single failure that wasn't captured and hasn't recurred).
+
+## Performance
+
+Measured on the production build (5 Dec 2026, Windows 10, Node 22.20).
+
+**Bundle size.** Each page is its own chunk, loaded when first visited, so heavy libraries come
+only with the pages that use them (drag and drop with the board, the date picker with the task
+form, QR codes with two-step setup). What a first visit downloads, gzipped:
+
+| Page                        | JavaScript |    CSS |
+| --------------------------- | ---------: | -----: |
+| Board                       |   268.4 kB | 6.2 kB |
+| Home (calendar)             |   248.1 kB | 6.2 kB |
+| Sign-in                     |   205.2 kB | 6.2 kB |
+| Smallest (accept an invite) |   178.5 kB | 6.2 kB |
+
+About 140 kB of every page is the shared base: React, the router, React Query and Zod (every
+API response is validated against the shared schemas). `pnpm build` fails if a page goes over
+its budget (220 kB; 260 kB for home, 280 kB for the board), computed from Vite's manifest by
+`apps/web/scripts/check-bundle-size.mjs`. Before splitting, everything was one 905 kB file
+(283 kB gzipped) that every page downloaded.
+
+**Lighthouse** 13.7 (`apps/web/scripts/lighthouse.mjs`): the sign-in page signed out, then the
+home page and a board signed in as a demo visitor, against the real API. Lighthouse's default
+mobile settings (a mid-range phone on throttled 4G, simulated), three runs per page, median:
+
+| Page    | Performance | Accessibility | Best practices | SEO |    LCP |   CLS |
+| ------- | ----------: | ------------: | -------------: | --: | -----: | ----: |
+| Sign-in |         100 |           100 |            100 | 100 | 761 ms |     0 |
+| Home    |         100 |           100 |            100 | 100 | 757 ms |     0 |
+| Board   |         100 |           100 |            100 | 100 | 759 ms | 0.001 |
+
+The script fails below 90 for performance and 100 for the others. Fixes it led to: a meta
+description and `robots.txt`, and the signed-in layout waiting for the account before drawing
+(the demo banner arriving late pushed the board down: layout shift 0.104 before, 0.001 after).
+
+## CI and security checks
+
+GitHub Actions workflows in `.github/`. All of them passed on 5 Dec 2026 (GitHub's
+`ubuntu-24.04` runners), on the second run: the first run of the compose stack found a bug, since
+fixed (the migration step required the auth secret).
+
+- **CI** (`ci.yml`, every pull request and push to `main`), four jobs in parallel:
+  - lint, format, typecheck, `pnpm audit`, all unit and integration tests with coverage (against
+    a PostgreSQL 18 service container), and the build with its size budget;
+  - the browser tests;
+  - Lighthouse with its score floors;
+  - the production containers: `docker compose up --build`, a smoke test through nginx, then an
+    OWASP ZAP baseline scan (passive). Rules for the protections the app deliberately has
+    (CSP, clickjacking headers, nosniff, cookie flags, no version leaks) are set to fail the
+    job (`.zap/rules.tsv`); other warnings are reported. On `main`, the API image is then
+    pushed to GitHub Container Registry (not yet exercised: so far CI has only run on a pull
+    request).
+- **CodeQL** (`codeql.yml`): the `security-extended` queries on the TypeScript and on the
+  workflows, on pull requests, on `main` and weekly.
+- **Dependabot** (`dependabot.yml`): weekly update PRs for npm, Actions, Docker base images and
+  compose (minor and patch updates grouped). Actions are pinned to commit SHAs, since a tag can
+  be moved.
+
+Results of that run:
+
+| Check                     | Time  | Result                                                        |
+| ------------------------- | ----- | ------------------------------------------------------------- |
+| Lint, types, tests, build | 2m26s | All pass (unit and integration against the service container) |
+| Browser tests             | 1m34s | 9 of 9                                                        |
+| Lighthouse                | 1m31s | 100 in every category on all three pages, as measured locally |
+| Containers, smoke, ZAP    | 3m34s | ZAP: 64 rules pass, 0 fail, 7 warnings (below)                |
+| CodeQL                    | 1m11s | No alerts                                                     |
+
+The ZAP warnings, and why they stay warnings: `style-src 'unsafe-inline'` in the CSP (deliberate: the
+dialog and menu components inject style tags, and styles can't run code; see
+`apps/web/security-headers.conf`); no `Cross-Origin-Embedder-Policy` header (cross-origin isolation; a
+candidate to add); comments and base64-looking strings in the bundled JavaScript (library code
+and hashed file names); cacheable content and "modern web application" (informational); and
+`Sec-Fetch-Dest` missing, which describes ZAP's own requests rather than the app.
+
+**Dependency audit** (`pnpm audit`, 5 Dec 2026). It found 16 advisories (1 critical, 5 high), all
+fixed by upgrading react-router, ws, ESLint and typescript-eslint, and refreshing transitive
+versions (hono, cross-spawn, minimatch) within their existing ranges. One moderate advisory
+remains: an old esbuild inside `drizzle-kit` (the migration generator, a dev tool), affecting
+esbuild's development server, which drizzle-kit doesn't run
+([GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99)). CI fails on high or
+critical advisories.
 
 ## Limitations and roadmap
 
@@ -375,11 +482,10 @@ service container).
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No CI, deployment or performance numbers yet. End-to-end tests run in Chromium only, against
-  the dev server rather than the production build.
+- No deployment or load-test numbers yet. End-to-end tests run in Chromium only, against
+  the dev server rather than the production build. Lighthouse runs against `vite preview`, so
+  it doesn't see nginx's compression, caching or security headers.
 - AI task entry hasn't been run against the real Claude API yet, and there is no accuracy
   evaluation for it yet.
 - The MCP server takes personal access tokens only (no OAuth sign-in), and hasn't been tried
   from a real assistant yet, only from the MCP SDK's client.
-- The web bundle is 1,178 kB minified (353 kB gzip) with no code-splitting yet (`vite build`,
-  23 Oct 2026).

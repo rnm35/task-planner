@@ -5,3 +5,4 @@ apps/api/src/db/migrations/meta/
 test-results/
 playwright-report/
 .e2e/
+.lighthouse/

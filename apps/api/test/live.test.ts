@@ -13,6 +13,7 @@ import { buildApp, type App } from "../src/app";
 import { createAuth } from "../src/auth";
 import { captureEmailSender } from "../src/email";
 import { notifyChange } from "../src/realtime/changes";
+import { BoardService } from "../src/services/boards";
 import {
   as,
   createUser,
@@ -405,6 +406,59 @@ describe("presence (who has the board open)", () => {
     await expectViewing(viewer, ["viewer", "editor"]);
     editor.socket.close();
     await expectViewing(viewer, ["viewer"]);
+  });
+
+  // Regression: the handler looks the board up after the upgrade, and only then listened for
+  // "close". A socket closed during that lookup (common: React's dev double-mount, or leaving a
+  // board straight away) left a presence row that this instance's heartbeat kept fresh, so the
+  // person showed as viewing until the API restarted, plus a leaked hub entry and ping timer.
+  it("doesn't list someone whose connection closed while it was being set up", async () => {
+    const { users, boardId } = await fixture();
+    const viewer = await connect(users.viewer, boardId);
+    await expectViewing(viewer, ["viewer"]);
+    const clientsBefore = ctx.app.realtime.hub.size;
+
+    // Hold the handler's board lookup (the editor's second call: the first is the pre-upgrade
+    // check) until the editor's socket has closed.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- always called with .apply(this)
+    const original = BoardService.prototype.get;
+    let editorCalls = 0;
+    let reachedHandler!: () => void;
+    const handlerWaiting = new Promise<void>((resolve) => (reachedHandler = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let lookup: Promise<unknown> = Promise.resolve();
+    const spy = vi.spyOn(BoardService.prototype, "get").mockImplementation(function (
+      this: BoardService,
+      ...args: Parameters<BoardService["get"]>
+    ) {
+      if (args[0].userId === users.editor && ++editorCalls === 2) {
+        reachedHandler();
+        lookup = released.then(() => original.apply(this, args));
+        return lookup as ReturnType<BoardService["get"]>;
+      }
+      return original.apply(this, args);
+    });
+    try {
+      const editor = await connect(users.editor, boardId);
+      await handlerWaiting;
+      editor.socket.close();
+      await vi.waitFor(() => expect(editor.closeCode()).toBeDefined(), { timeout: 5_000 });
+      release();
+      await lookup;
+    } finally {
+      spy.mockRestore();
+    }
+    // Let anything the handler started (a presence write and its event) finish.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(viewing(viewer)).toEqual(["viewer"]);
+    const { rows } = await ctx.database.pool.query(
+      "select count(*)::int as n from board_presence where board_id = $1",
+      [boardId],
+    );
+    expect(rows[0].n).toBe(1);
+    expect(ctx.app.realtime.hub.size).toBe(clientsBefore);
   });
 
   it("lists a person once however many tabs they have, until their last tab closes", async () => {
