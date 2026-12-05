@@ -1,0 +1,13 @@
+# OWASP ZAP baseline rules (CI job "Containers, smoke test, ZAP"). Format: rule id, action, note.
+# The job runs with -I: warnings are reported but don't fail it. Rules marked FAIL here guard
+# protections the app deliberately has, so losing one fails CI.
+# Rule ids: https://www.zaproxy.org/docs/alerts/
+10010	FAIL	Cookie without HttpOnly (session cookies are HttpOnly)
+10011	FAIL	Cookie without Secure (the container runs NODE_ENV=production, which sets it)
+10054	FAIL	Cookie without SameSite (Lax)
+10020	FAIL	Anti-clickjacking header missing (X-Frame-Options DENY and frame-ancestors 'none')
+10021	FAIL	X-Content-Type-Options missing (nosniff)
+10038	FAIL	Content-Security-Policy missing
+10036	FAIL	Server header leaks version (nginx server_tokens off)
+10037	FAIL	X-Powered-By leaks the framework
+10055	WARN	CSP weaknesses: style-src 'unsafe-inline' is deliberate (Radix injects style tags; styles can't run code)

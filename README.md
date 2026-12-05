@@ -165,7 +165,9 @@ tiers.
 - **Presence.** One row per open board connection in Postgres, announced with the same
   `NOTIFY` path, so every API instance shows the same viewers. Each instance refreshes its rows
   on a heartbeat; rows nobody refreshes (a crashed instance) stop counting after a minute and
-  are deleted.
+  are deleted. A connection that closes while it is still being set up (checking board access)
+  is dropped before any row is written; otherwise its row would never be removed, because its
+  own instance keeps refreshing it.
 - **Assignees.** One per task, and only a current member of the task's workspace (checked in the
   service, since a foreign key can't say "member of this workspace"). Removing a member clears
   their assignments in that workspace in the same transaction. The membership check takes a
@@ -323,9 +325,9 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
 | `apps/web`        | 49 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 87 unit + 393 integration against a real PostgreSQL         |
+| `apps/api`        | 87 unit + 394 integration against a real PostgreSQL         |
 
-599 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4). A full run takes
+600 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4). A full run takes
 about 2.5 minutes, almost all of it in the API integration tests.
 
 **Coverage** (`pnpm test:coverage`, Vitest with V8 coverage; 5 Dec 2026). Every source file
@@ -343,7 +345,10 @@ of logic not reached. Each package has thresholds just under these figures, so a
 lowers coverage fails the run.
 
 **End-to-end** (`pnpm test:e2e`, Playwright with Chromium; 9 tests, about 43 s including
-start-up, three consecutive passing runs on 23 Oct 2026). Playwright starts its own API on a
+start-up). On 5 Dec 2026 the two-browser test failed in 6 of 16 runs; the cause was a real
+presence bug (a connection closed during set-up was never removed; see Presence above), now
+fixed with a regression test. After the fix: the two-browser test passed 12 times in a row
+(`--repeat-each 12`), and the full suite passed. Playwright starts its own API on a
 throwaway database and its own web server, so it doesn't touch a running dev setup. The tests
 sign up and confirm an email through the pages, set up two-step verification and sign in with a
 code, try the demo, drag tasks with the mouse and move them with the keyboard (including into an
@@ -377,8 +382,9 @@ provider itself is tested by giving the real SDK canned HTTP responses (refusals
 off, rate limits, outages, unreachable network). MCP tests
 connect with the official MCP client over HTTP and check token limits against every tool. Demo tests cover isolation between
 visitors, the expiry, what a demo account may not do, and that cleanup deletes only demo data.
-They start a throwaway embedded PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI
-service container).
+They start a throwaway embedded PostgreSQL, or use `TEST_DATABASE_URL` if set (as CI does,
+with a PostgreSQL service container; that path was also run locally against a separately
+started server: all 394 passed in 3 of 4 runs; one run had a single failure that wasn't captured and hasn't recurred).
 
 ## Performance
 
@@ -415,6 +421,35 @@ The script fails below 90 for performance and 100 for the others. Fixes it led t
 description and `robots.txt`, and the signed-in layout waiting for the account before drawing
 (the demo banner arriving late pushed the board down: layout shift 0.104 before, 0.001 after).
 
+## CI and security checks
+
+Written as GitHub Actions workflows (`.github/`); they **haven't run on GitHub yet**, so treat
+them as untested until the first run's results are recorded here.
+
+- **CI** (`ci.yml`, every pull request and push to `main`), four jobs in parallel:
+  - lint, format, typecheck, `pnpm audit`, all unit and integration tests with coverage (against
+    a PostgreSQL 18 service container), and the build with its size budget;
+  - the browser tests;
+  - Lighthouse with its score floors;
+  - the production containers: `docker compose up --build`, a smoke test through nginx, then an
+    OWASP ZAP baseline scan (passive). Rules for the protections the app deliberately has
+    (CSP, clickjacking headers, nosniff, cookie flags, no version leaks) are set to fail the
+    job (`.zap/rules.tsv`); other warnings are reported. On `main`, the API image is then
+    pushed to GitHub Container Registry.
+- **CodeQL** (`codeql.yml`): the `security-extended` queries on the TypeScript and on the
+  workflows, on pull requests, on `main` and weekly.
+- **Dependabot** (`dependabot.yml`): weekly update PRs for npm, Actions, Docker base images and
+  compose (minor and patch updates grouped). Actions are pinned to commit SHAs, since a tag can
+  be moved.
+
+**Dependency audit** (`pnpm audit`, 5 Dec 2026). It found 16 advisories (1 critical, 5 high), all
+fixed by upgrading react-router, ws, ESLint and typescript-eslint, and refreshing transitive
+versions (hono, cross-spawn, minimatch) within their existing ranges. One moderate advisory
+remains: an old esbuild inside `drizzle-kit` (the migration generator, a dev tool), affecting
+esbuild's development server, which drizzle-kit doesn't run
+([GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99)). CI fails on high or
+critical advisories.
+
 ## Limitations and roadmap
 
 - No passkeys yet.
@@ -427,7 +462,8 @@ description and `robots.txt`, and the signed-in layout waiting for the account b
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No CI, deployment or load-test numbers yet. End-to-end tests run in Chromium only, against
+- No deployment or load-test numbers yet, and the CI workflows haven't run yet (see above).
+  End-to-end tests run in Chromium only, against
   the dev server rather than the production build. Lighthouse runs against `vite preview`, so
   it doesn't see nginx's compression, caching or security headers.
 - AI task entry hasn't been run against the real Claude API yet, and there is no accuracy

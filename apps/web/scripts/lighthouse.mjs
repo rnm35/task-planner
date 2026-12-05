@@ -42,6 +42,9 @@ function start(command, env) {
     shell: true,
     stdio: "ignore",
     env: { ...process.env, ...env },
+    // Elsewhere than Windows: its own process group, so stopAll can signal the shell and
+    // everything it started at once.
+    detached: process.platform !== "win32",
   });
   children.push(child);
   return child;
@@ -50,12 +53,13 @@ function start(command, env) {
 function stopAll() {
   for (const child of children) {
     if (child.exitCode !== null) continue;
-    // The servers run under a shell; kill the whole tree (on Windows, embedded PostgreSQL would
-    // otherwise outlive it).
+    // The servers run under a shell; stop the whole tree, or embedded PostgreSQL and vite would
+    // outlive it (and keep this script, or a CI job, from finishing).
     if (process.platform === "win32") {
       spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
     } else {
-      child.kill("SIGTERM");
+      // A negative pid signals the process group. SIGTERM lets the e2e API stop PostgreSQL.
+      process.kill(-child.pid, "SIGTERM");
     }
   }
 }
