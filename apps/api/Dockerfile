@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Build from the repo root:  docker build -f apps/api/Dockerfile .
 
-FROM node:22-alpine AS base
+FROM node:25-alpine AS base
 RUN corepack enable
 WORKDIR /repo
 
@@ -17,7 +17,7 @@ RUN pnpm --filter @taskplanner/api build \
  && pnpm --filter @taskplanner/api deploy --prod --legacy /out
 
 # --- runtime: production dependencies + bundle only, non-root ---------------------------------
-FROM node:22-alpine AS runtime
+FROM node:25-alpine AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
 WORKDIR /app
 COPY --from=build /out/node_modules ./node_modules
