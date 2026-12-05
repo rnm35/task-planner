@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/check-bundle-size.mjs",
+    "size": "node scripts/check-bundle-size.mjs",
+    "lighthouse": "node scripts/lighthouse.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
@@ -48,6 +50,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.2",
     "autoprefixer": "10.6.1",
+    "lighthouse": "13.7.0",
     "otpauth": "9.5.2",
     "postcss": "8.5.31",
     "tailwindcss": "3.4.19",

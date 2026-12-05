@@ -46,6 +46,11 @@ export default function DashboardLayout() {
     );
   }
 
+  // Wait for the account before drawing the page: what goes above the content (the demo banner)
+  // depends on it, and drawing first made the whole page jump down when it arrived (measured as
+  // most of the board's layout shift in Lighthouse). /me is one small request, usually cached.
+  if (!isSuccess) return null;
+
   return (
     <div className="grid min-h-screen w-full md:grid-cols-[220px_1fr] lg:grid-cols-[280px_1fr]">
       <Sidebar />

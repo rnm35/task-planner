@@ -1,5 +1,6 @@
 import path from "node:path";
 import react from "@vitejs/plugin-react";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 // In development the browser talks only to Vite; /api is proxied to the API server, so the app
@@ -7,13 +8,33 @@ import { defineConfig } from "vitest/config";
 // VITE_API_URL points at a separate API origin that lists this site in CORS_ORIGINS.
 const apiTarget = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:3000";
 
+/**
+ * Fails `vite build` unless it is a production build. Vite turns NODE_ENV=development (from the
+ * shell or a .env file, and the API shares the root .env) into a development build without a
+ * warning: React's development code, about three times the size and slower, would then ship.
+ */
+const requireProductionBuild: Plugin = {
+  name: "require-production-build",
+  apply: "build",
+  configResolved(config) {
+    if (!config.isProduction) {
+      throw new Error(
+        `vite build would make a development build (NODE_ENV=${process.env.NODE_ENV}). ` +
+          "Remove NODE_ENV from the root .env and the shell, or set it to production.",
+      );
+    }
+  },
+};
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), requireProductionBuild],
   // One .env at the repo root; only VITE_* variables are exposed to browser code.
   envDir: "../..",
   resolve: {
     alias: { "@": path.resolve(import.meta.dirname, "src") },
   },
+  // The manifest lists each chunk and what it imports; scripts/check-bundle-size.mjs reads it.
+  build: { manifest: true },
   server: {
     port: 5173,
     // ws: true also proxies WebSocket upgrades (live board updates).

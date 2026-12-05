@@ -18,6 +18,7 @@ export default tseslint.config(
       "**/test-results/**",
       "**/playwright-report/**",
       "**/.e2e/**",
+      "**/.lighthouse/**",
     ],
   },
   js.configs.recommended,
@@ -47,7 +48,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["apps/api/**/*.{ts,mjs}", "packages/**/*.ts", "*.js"],
+    files: ["apps/api/**/*.{ts,mjs}", "apps/web/scripts/**/*.mjs", "packages/**/*.ts", "*.js"],
     languageOptions: { globals: globals.node },
   },
   {
