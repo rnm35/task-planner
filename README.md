@@ -300,7 +300,8 @@ the API on port 3000, so the session cookie is same-origin. `pnpm db:seed` gives
 (2 boards, 20 tasks, due May–June 2024) and can be re-run to reset it.
 
 The full stack also has Dockerfiles and a compose file (`docker compose up --build`: web on :8080,
-API on :3000, migrations run first). These have **not yet been run end to end**.
+API on :3000, migrations run first). CI starts this stack on every pull request, checks it
+through nginx and scans it (see CI and security checks).
 
 ## Scripts (repo root)
 
@@ -423,8 +424,9 @@ description and `robots.txt`, and the signed-in layout waiting for the account b
 
 ## CI and security checks
 
-Written as GitHub Actions workflows (`.github/`); they **haven't run on GitHub yet**, so treat
-them as untested until the first run's results are recorded here.
+GitHub Actions workflows in `.github/`. All of them passed on 5 Dec 2026 (GitHub's
+`ubuntu-24.04` runners), on the second run: the first run of the compose stack found a bug, since
+fixed (the migration step required the auth secret).
 
 - **CI** (`ci.yml`, every pull request and push to `main`), four jobs in parallel:
   - lint, format, typecheck, `pnpm audit`, all unit and integration tests with coverage (against
@@ -435,12 +437,30 @@ them as untested until the first run's results are recorded here.
     OWASP ZAP baseline scan (passive). Rules for the protections the app deliberately has
     (CSP, clickjacking headers, nosniff, cookie flags, no version leaks) are set to fail the
     job (`.zap/rules.tsv`); other warnings are reported. On `main`, the API image is then
-    pushed to GitHub Container Registry.
+    pushed to GitHub Container Registry (not yet exercised: so far CI has only run on a pull
+    request).
 - **CodeQL** (`codeql.yml`): the `security-extended` queries on the TypeScript and on the
   workflows, on pull requests, on `main` and weekly.
 - **Dependabot** (`dependabot.yml`): weekly update PRs for npm, Actions, Docker base images and
   compose (minor and patch updates grouped). Actions are pinned to commit SHAs, since a tag can
   be moved.
+
+Results of that run:
+
+| Check                     | Time  | Result                                                        |
+| ------------------------- | ----- | ------------------------------------------------------------- |
+| Lint, types, tests, build | 2m26s | All pass (unit and integration against the service container) |
+| Browser tests             | 1m34s | 9 of 9                                                        |
+| Lighthouse                | 1m31s | 100 in every category on all three pages, as measured locally |
+| Containers, smoke, ZAP    | 3m34s | ZAP: 64 rules pass, 0 fail, 7 warnings (below)                |
+| CodeQL                    | 1m11s | No alerts                                                     |
+
+The ZAP warnings, and why they stay warnings: `style-src 'unsafe-inline'` in the CSP (deliberate: the
+dialog and menu components inject style tags, and styles can't run code; see
+`apps/web/security-headers.conf`); no `Cross-Origin-Embedder-Policy` header (cross-origin isolation; a
+candidate to add); comments and base64-looking strings in the bundled JavaScript (library code
+and hashed file names); cacheable content and "modern web application" (informational); and
+`Sec-Fetch-Dest` missing, which describes ZAP's own requests rather than the app.
 
 **Dependency audit** (`pnpm audit`, 5 Dec 2026). It found 16 advisories (1 critical, 5 high), all
 fixed by upgrading react-router, ws, ESLint and typescript-eslint, and refreshing transitive
@@ -462,8 +482,7 @@ critical advisories.
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No deployment or load-test numbers yet, and the CI workflows haven't run yet (see above).
-  End-to-end tests run in Chromium only, against
+- No deployment or load-test numbers yet. End-to-end tests run in Chromium only, against
   the dev server rather than the production build. Lighthouse runs against `vite preview`, so
   it doesn't see nginx's compression, caching or security headers.
 - AI task entry hasn't been run against the real Claude API yet, and there is no accuracy
