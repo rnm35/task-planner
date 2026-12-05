@@ -1,7 +1,8 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { loadConfig, loadDotEnv } from "../config";
+import { z } from "zod";
+import { loadDotEnv } from "../config";
 import { createDatabase } from "./client";
 
 /**
@@ -24,7 +25,10 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
 // Run as a script: `pnpm db:migrate` or `node dist/migrate.js`.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   loadDotEnv();
-  const config = loadConfig();
-  await runMigrations(config.DATABASE_URL);
+  // Only what migrating needs, not the whole API configuration: the migration step (a release
+  // command, or the one-shot container in docker compose) shouldn't need the auth secret or the
+  // email settings, and shouldn't be given them.
+  const env = z.object({ DATABASE_URL: z.url() }).parse(process.env);
+  await runMigrations(env.DATABASE_URL);
   console.info("Migrations applied");
 }

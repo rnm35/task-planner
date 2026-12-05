@@ -325,9 +325,9 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
 | `apps/web`        | 49 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 87 unit + 394 integration against a real PostgreSQL         |
+| `apps/api`        | 87 unit + 395 integration against a real PostgreSQL         |
 
-600 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4). A full run takes
+601 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4). A full run takes
 about 2.5 minutes, almost all of it in the API integration tests.
 
 **Coverage** (`pnpm test:coverage`, Vitest with V8 coverage; 5 Dec 2026). Every source file
