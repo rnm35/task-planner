@@ -309,6 +309,7 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | `pnpm lint` / `pnpm format:check`  | ESLint (type-aware) / Prettier                     |
 | `pnpm typecheck`                   | `tsc --noEmit` in every package                    |
 | `pnpm test`                        | All unit and integration tests                     |
+| `pnpm test:coverage`               | The same, with a coverage report per package       |
 | `pnpm test:e2e`                    | Browser end-to-end tests (Playwright, Chromium)    |
 | `pnpm db:generate --name <change>` | New SQL migration from `apps/api/src/db/schema.ts` |
 | `pnpm db:migrate` / `pnpm db:seed` | Apply migrations / load (or reset) demo data       |
@@ -321,11 +322,24 @@ API on :3000, migrations run first). These have **not yet been run end to end**.
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
 | `apps/web`        | 49 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 76 unit + 393 integration against a real PostgreSQL         |
+| `apps/api`        | 87 unit + 393 integration against a real PostgreSQL         |
 
-588 tests in total, all passing. Measured with `pnpm test` on Windows 10 / Node 22.20 /
-PostgreSQL 18.4 (23 Oct 2026). The full run took about 155 s, almost all of it in the API
-integration tests.
+599 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4). A full run takes
+about 2.5 minutes, almost all of it in the API integration tests.
+
+**Coverage** (`pnpm test:coverage`, Vitest with V8 coverage; 5 Dec 2026). Every source file
+counts, including files no test imports:
+
+| Package           | Lines | Branches | What it means                                                                                                                                              |
+| ----------------- | ----: | -------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/shared` |  100% |     100% | Mostly declarative schemas, so this is easier to reach than it looks                                                                                       |
+| `apps/api`        | 90.8% |    83.2% | Unit and integration tests together                                                                                                                        |
+| `apps/web`        | 10.9% |    12.2% | Unit tests only: the logic in `src/lib` is tested (36.9% of its lines); components and pages are covered by the browser tests, which this figure can't see |
+
+Most of the API's uncovered lines are start-up scripts (`server.ts`, `migrate.ts`) and the
+column definitions in `db/schema.ts`; the realtime listener's reconnect path is the main piece
+of logic not reached. Each package has thresholds just under these figures, so a change that
+lowers coverage fails the run.
 
 **End-to-end** (`pnpm test:e2e`, Playwright with Chromium; 9 tests, about 43 s including
 start-up, three consecutive passing runs on 23 Oct 2026). Playwright starts its own API on a
@@ -357,7 +371,9 @@ presence (including a crashed instance's viewers expiring). Assignee tests inclu
 someone while they are being removed from the workspace. Comment tests cover the permission
 rules and paging through comments that share a timestamp. Activity tests check what each
 change records, and that refused changes record nothing. AI tests use a stand-in provider (no
-network, no cost) and cover the spending limits, including many requests at once. MCP tests
+network, no cost) and cover the spending limits, including many requests at once; the Anthropic
+provider itself is tested by giving the real SDK canned HTTP responses (refusals, answers cut
+off, rate limits, outages, unreachable network). MCP tests
 connect with the official MCP client over HTTP and check token limits against every tool. Demo tests cover isolation between
 visitors, the expiry, what a demo account may not do, and that cleanup deletes only demo data.
 They start a throwaway embedded PostgreSQL, or use `TEST_DATABASE_URL` if set (e.g. a CI

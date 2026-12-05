@@ -90,15 +90,23 @@ export class AnthropicProvider implements AiProvider {
   constructor(
     apiKey: string,
     private readonly options: ReadTaskOptions,
+    // For tests: a stand-in `fetch` gives the real SDK canned HTTP responses, so its parsing and
+    // error classes are exercised as they would be against the API, without a network call.
+    transport: { fetch?: typeof fetch; maxRetries?: number } = {},
   ) {
     // An interactive request: fail within half a minute rather than leave someone waiting.
-    this.client = new Anthropic({ apiKey, timeout: 30_000, maxRetries: 1 });
+    this.client = new Anthropic({ apiKey, timeout: 30_000, maxRetries: 1, ...transport });
   }
 
   async readTask(input: { note: string; today: string; weekday: string }) {
+    const request = buildReadTaskRequest(input, this.options);
     let response;
     try {
-      response = await this.client.beta.messages.parse(buildReadTaskRequest(input, this.options));
+      // `create`, not `parse`: `parse` validates the output inside the SDK call and throws a
+      // plain error when the answer was cut off, losing the token usage (which the daily budget
+      // must count) and turning "no usable answer" into a 500. We check stop_reason first and
+      // validate with the same schema below.
+      response = await this.client.beta.messages.create(request);
     } catch (error) {
       if (
         error instanceof Anthropic.RateLimitError ||
@@ -116,10 +124,18 @@ export class AnthropicProvider implements AiProvider {
     if (response.stop_reason === "refusal") {
       throw new AiNoResultError("The model declined this note", usage);
     }
-    if (response.stop_reason === "max_tokens" || !response.parsed_output) {
+    const text = response.content.find((block) => block.type === "text")?.text;
+    if (response.stop_reason === "max_tokens" || text === undefined) {
       throw new AiNoResultError("The model gave no usable answer", usage);
     }
-    const reading: TaskReading = response.parsed_output;
+    let reading: TaskReading;
+    try {
+      reading = request.output_config.format.parse(text);
+    } catch {
+      // Structured outputs make this unlikely, but a reading that fails the schema is still
+      // "no usable answer" for the user, and its tokens were still spent.
+      throw new AiNoResultError("The model's answer didn't match the task schema", usage);
+    }
     return { reading, usage };
   }
 }

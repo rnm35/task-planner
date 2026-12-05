@@ -23,5 +23,15 @@ export default defineConfig({
     environment: "node",
     // Unit tests only; the browser tests in e2e/ run under Playwright.
     include: ["src/**/*.test.{ts,tsx}"],
+    coverage: {
+      provider: "v8",
+      // Components and pages count too, although only the Playwright tests exercise them (and
+      // Vitest can't see that): the figure is for unit tests alone and says so.
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/vite-env.d.ts"],
+      reporter: ["text-summary", "html", "json-summary"],
+      // Floors just under the measured figures, so a change that drops coverage fails the run.
+      thresholds: { lines: 10, statements: 12, functions: 11, branches: 11 },
+    },
   },
 });
