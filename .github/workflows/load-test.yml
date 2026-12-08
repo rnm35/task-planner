@@ -1,0 +1,78 @@
+# k6 load test against the production containers (nginx + API + Postgres, as in docker compose),
+# on a GitHub-hosted runner. Started by hand (Actions → Load test → Run workflow), not on every
+# push: it takes a few minutes and its numbers only mean something when compared like for like.
+# k6 runs on the same machine as the stack, so the numbers include no internet round trip, and
+# k6 and the server compete for the same CPUs.
+name: Load test
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_vus:
+        description: Concurrent API users
+        default: "50"
+      listeners:
+        description: Users watching the shared board over WebSockets
+        default: "20"
+      hold:
+        description: How long to hold full load after a 30 s ramp (e.g. 2m)
+        default: "2m"
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    name: k6 against the Docker stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Throwaway secrets for this run; rate limits off (every virtual user shares one IP)
+        run: |
+          {
+            echo "AUTH_SECRET=$(openssl rand -base64 32)"
+            echo "DEMO_USER_PASSWORD=$(openssl rand -base64 18)"
+            echo "RATE_LIMIT_ENABLED=false"
+            echo "LOG_LEVEL=warn"
+          } > .env
+      - name: Build and start the stack
+        run: docker compose up --build --detach
+      - name: Wait for the API to be ready
+        run: |
+          for _ in $(seq 1 60); do
+            curl --silent --fail http://localhost:3000/readyz && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+      - name: Runner hardware
+        run: |
+          nproc
+          free -h
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+        with:
+          k6-version: "2.4.0"
+      - name: Run k6
+        env:
+          API_VUS: ${{ inputs.api_vus }}
+          LISTENERS: ${{ inputs.listeners }}
+          HOLD: ${{ inputs.hold }}
+        run: >
+          k6 run --summary-export load-summary.json
+          -e BASE_URL=http://localhost:8080
+          -e API_VUS="$API_VUS" -e LISTENERS="$LISTENERS" -e HOLD="$HOLD"
+          load/board.k6.js
+      - name: Container resource use at the end
+        if: always()
+        run: docker stats --no-stream
+      - name: Container logs
+        if: failure()
+        run: docker compose logs --tail 200
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: k6-summary
+          path: load-summary.json
+          if-no-files-found: ignore

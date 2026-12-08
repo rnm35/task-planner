@@ -53,6 +53,8 @@ services:
       # Port 3000 is also published for local debugging: don't publish it in a real deployment,
       # since a direct caller could then claim any address.
       TRUST_PROXY: "1"
+      # Per-IP request limits. Only the load test turns them off (every virtual user shares an IP).
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
     ports:
       - "3000:3000"
     depends_on:

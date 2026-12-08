@@ -92,5 +92,13 @@ export default tseslint.config(
     files: ["**/*.js", "**/*.mjs"],
     ...tseslint.configs.disableTypeChecked,
   },
+  {
+    // k6 scripts run in k6's own JavaScript runtime (not Node or a browser), which provides
+    // __ENV and __VU and timers.
+    files: ["load/**/*.js"],
+    languageOptions: {
+      globals: { __ENV: "readonly", __VU: "readonly", setTimeout: "readonly" },
+    },
+  },
   prettier,
 );
