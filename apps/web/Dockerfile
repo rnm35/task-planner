@@ -15,8 +15,12 @@ ARG VITE_API_URL=
 ENV VITE_API_URL=$VITE_API_URL
 RUN pnpm --filter @taskplanner/web build
 
-FROM nginx:1.29-alpine AS runtime
-COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+# NGINX's own non-root variant of the official image: same entrypoint (including the template
+# substitution below), but nginx runs as an unprivileged user and listens on 8080.
+FROM nginxinc/nginx-unprivileged:1.29-alpine AS runtime
+COPY apps/web/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY apps/web/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html
-EXPOSE 80
+# Where /api is proxied to; override per environment (see nginx.conf.template).
+ENV API_UPSTREAM=api:3000
+EXPOSE 8080
