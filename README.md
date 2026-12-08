@@ -300,8 +300,10 @@ the API on port 3000, so the session cookie is same-origin. `pnpm db:seed` gives
 (2 boards, 20 tasks, due May–June 2024) and can be re-run to reset it.
 
 The full stack also has Dockerfiles and a compose file (`docker compose up --build`: web on :8080,
-API on :3000, migrations run first). CI starts this stack on every pull request, checks it
-through nginx and scans it (see CI and security checks).
+API on :3000, migrations run first). Neither container runs as root: the API image runs as
+`node`, and the web image is NGINX's unprivileged variant listening on 8080, with the address it
+proxies `/api` to set by `API_UPSTREAM` (default `api:3000`). CI starts this stack on every pull
+request, checks it through nginx and scans it (see CI and security checks).
 
 ## Scripts (repo root)
 
@@ -476,9 +478,11 @@ fixed (the migration step required the auth secret).
   - the production containers: `docker compose up --build`, a smoke test through nginx, then an
     OWASP ZAP baseline scan (passive). Rules for the protections the app deliberately has
     (CSP, clickjacking headers, nosniff, cookie flags, no version leaks) are set to fail the
-    job (`.zap/rules.tsv`); other warnings are reported. On `main`, the API image is then
-    pushed to GitHub Container Registry as `ghcr.io/rnm35/task-planner-api`, tagged with the
-    commit SHA and `latest` (first pushed by the merge of PR #1).
+    job (`.zap/rules.tsv`); other warnings are reported. The smoke test also checks that
+    neither container runs as root. On `main`, the images that were just tested are pushed to
+    GitHub Container Registry as `ghcr.io/rnm35/task-planner-api` and `-web`, tagged with the
+    commit SHA and `latest` (the API image since the merge of PR #1; the web image from this
+    change on).
 - **CodeQL** (`codeql.yml`): the `security-extended` queries on the TypeScript and on the
   workflows, on pull requests, on `main` and weekly.
 - **Load test** (`load-test.yml`, started by hand): the Docker stack with rate limits off,
