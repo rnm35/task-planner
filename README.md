@@ -319,6 +319,7 @@ through nginx and scans it (see CI and security checks).
 | `pnpm db:migrate` / `pnpm db:seed`          | Apply migrations / load (or reset) demo data       |
 | `pnpm db:cleanup`                           | Delete expired demo accounts and old limit records |
 | `pnpm db:local`                             | Local PostgreSQL without Docker                    |
+| `k6 run load/board.k6.js`                   | Load test (needs k6; see Performance)              |
 
 ## Testing
 
@@ -422,6 +423,34 @@ The script fails below 90 for performance and 100 for the others. Fixes it led t
 description and `robots.txt`, and the signed-in layout waiting for the account before drawing
 (the demo banner arriving late pushed the board down: layout shift 0.104 before, 0.001 after).
 
+**Load test** (k6 2.4.0, `load/board.k6.js`; 8 Dec 2026). Three scenarios at once:
+
+- **API users**: each in their own workspace, loading a board as the page does (`/me`, the
+  board list, the board's tasks) and then editing or moving a task, with a 1 s pause between
+  rounds. Ramped up over 30 s, then held for 2 minutes.
+- **Listeners**: 20 users with one shared board open over its WebSocket.
+- **Writer**: that board's owner edits a task twice a second, writing the send time into it.
+  Each listener records how long the change took to arrive: the request, the database commit,
+  PostgreSQL `NOTIFY`, and the push to every open socket.
+
+Users are throwaway demo accounts created before the timed part. Rate limits are off for the
+run (every virtual user comes from one IP). Run on one machine (AMD Ryzen 5 5600X, 6 cores /
+12 threads, 32 GB, Windows 10, Node 22.20): the production build of the API (`node
+dist/server.js`) called directly, PostgreSQL 18 from `pnpm db:local`, and k6 itself, all
+competing for the same CPUs. No network between them, so this measures the server, not a
+user's connection.
+
+| API users | Requests | Failed | API p50 | API p95 | API p99 | Fan-out p50 | Fan-out p95 | Delivered      |
+| --------: | -------: | -----: | ------: | ------: | ------: | ----------: | ----------: | -------------- |
+|        50 |   27,104 |      0 |  2.8 ms |  8.6 ms | 16.2 ms |        5 ms |       10 ms | 5,620 of 5,620 |
+|       200 |  101,145 |      0 | 13.5 ms | 50.8 ms |  166 ms |       23 ms |       68 ms | 5,600 of 5,600 |
+
+"Delivered" is changes received by listeners against writes × 20 listeners: none were lost.
+At 200 users the API served 638 requests a second. A handful of task edits got a 409 (two
+virtual users sharing an account raced; 1 and 2 respectively), which the test counts as a
+correct answer. The same script runs against the Docker stack (nginx in front) from the
+manual "Load test" workflow in GitHub Actions; see CI below.
+
 ## CI and security checks
 
 GitHub Actions workflows in `.github/`. All of them passed on 5 Dec 2026 (GitHub's
@@ -437,10 +466,13 @@ fixed (the migration step required the auth secret).
     OWASP ZAP baseline scan (passive). Rules for the protections the app deliberately has
     (CSP, clickjacking headers, nosniff, cookie flags, no version leaks) are set to fail the
     job (`.zap/rules.tsv`); other warnings are reported. On `main`, the API image is then
-    pushed to GitHub Container Registry (not yet exercised: so far CI has only run on a pull
-    request).
+    pushed to GitHub Container Registry as `ghcr.io/rnm35/task-planner-api`, tagged with the
+    commit SHA and `latest` (first pushed by the merge of PR #1).
 - **CodeQL** (`codeql.yml`): the `security-extended` queries on the TypeScript and on the
   workflows, on pull requests, on `main` and weekly.
+- **Load test** (`load-test.yml`, started by hand): the Docker stack with rate limits off,
+  then the k6 script through nginx, with user counts and duration as inputs. It records the
+  runner's hardware and uploads k6's summary. Not run on GitHub yet.
 - **Dependabot** (`dependabot.yml`): weekly update PRs for npm, Actions, Docker base images and
   compose (minor and patch updates grouped). Actions are pinned to commit SHAs, since a tag can
   be moved.
@@ -482,7 +514,8 @@ critical advisories.
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No deployment or load-test numbers yet. End-to-end tests run in Chromium only, against
+- No deployment yet. The load-test numbers come from one machine with no network in between,
+  so they show the server's own cost, not what a user far away would see. End-to-end tests run in Chromium only, against
   the dev server rather than the production build. Lighthouse runs against `vite preview`, so
   it doesn't see nginx's compression, caching or security headers.
 - AI task entry hasn't been run against the real Claude API yet, and there is no accuracy
