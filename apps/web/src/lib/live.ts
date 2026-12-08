@@ -126,17 +126,141 @@ function liveUrl(boardId: string): string {
   return url.toString();
 }
 
-export type LiveStatus = "connecting" | "live" | "reconnecting" | "offline";
+export type LiveStatus = "connecting" | "live" | "reconnecting" | "paused" | "offline";
 
 const MAX_RETRY_MS = 30_000;
+/**
+ * How long a hidden tab keeps its connection. After that it disconnects until shown again: an
+ * open socket counts as traffic, so a forgotten background tab would otherwise keep a server
+ * replica running (and billed) indefinitely. Long enough that a quick look at another tab
+ * doesn't drop and rebuild the connection.
+ */
+export const HIDDEN_DISCONNECT_MS = 60_000;
+
+/** The parts of a WebSocket the connection uses (a fake one in tests). */
+export interface LiveSocket {
+  onopen: ((event: unknown) => void) | null;
+  onmessage: ((message: { data: unknown }) => void) | null;
+  onclose: ((event: { code: number }) => void) | null;
+  close(code?: number): void;
+}
+
+/** Whether the page is hidden, and a way to hear when that changes (document in the browser). */
+export interface Visibility {
+  isHidden(): boolean;
+  subscribe(listener: () => void): () => void;
+}
+
+const documentVisibility: Visibility = {
+  isHidden: () => document.visibilityState === "hidden",
+  subscribe: (listener) => {
+    document.addEventListener("visibilitychange", listener);
+    return () => document.removeEventListener("visibilitychange", listener);
+  },
+};
+
+export interface LiveConnectionOptions {
+  url: string;
+  createSocket: (url: string) => LiveSocket;
+  visibility: Visibility;
+  onStatus: (status: LiveStatus) => void;
+  onMessage: (data: string) => void;
+  /** The server closed with "session ended" or "no access": no reconnecting, refetch instead. */
+  onAccessLost: () => void;
+}
 
 /**
- * Keeps the board's live connection open while the component is mounted, and reports its state.
- * After a dropped connection it reconnects with exponential backoff (1 s doubling to 30 s, with
- * jitter so a server restart isn't met by every client at the same instant). The server sends a
- * resync on every (re)connect, so changes made while disconnected are fetched then. It doesn't
- * reconnect when the server says the session ended or access is gone: it refetches instead, and
- * the usual 401/404 handling takes over.
+ * One board's live connection, separate from React so its timing is testable. After a dropped
+ * connection it reconnects with exponential backoff (1 s doubling to 30 s, with jitter so a
+ * server restart isn't met by every client at the same instant). The server sends a resync on
+ * every (re)connect, so changes made while disconnected (dropped, or paused in a hidden tab) are
+ * fetched then. Returns a function that closes it for good.
+ */
+export function startLiveConnection(options: LiveConnectionOptions): () => void {
+  const { url, createSocket, visibility, onStatus, onMessage, onAccessLost } = options;
+  let socket: LiveSocket | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+  let attempts = 0;
+  let paused = false;
+  let stopped = false;
+
+  const connect = () => {
+    const ws = createSocket(url);
+    socket = ws;
+    // Events from a socket we've since replaced or closed on purpose are ignored, so a close
+    // that arrives after resuming can't start a second connection.
+    ws.onopen = () => {
+      if (socket !== ws) return;
+      attempts = 0;
+      onStatus("live");
+    };
+    ws.onmessage = (message) => {
+      if (socket === ws && typeof message.data === "string") onMessage(message.data);
+    };
+    ws.onclose = (event) => {
+      if (socket !== ws) return;
+      socket = null;
+      if (
+        event.code === LIVE_CLOSE_CODES.UNAUTHENTICATED ||
+        event.code === LIVE_CLOSE_CODES.NO_ACCESS
+      ) {
+        onStatus("offline");
+        onAccessLost();
+        return;
+      }
+      onStatus("reconnecting");
+      const backoff = Math.min(MAX_RETRY_MS, 1000 * 2 ** attempts);
+      attempts += 1;
+      retryTimer = setTimeout(connect, backoff / 2 + Math.random() * (backoff / 2));
+    };
+  };
+
+  const pause = () => {
+    paused = true;
+    clearTimeout(retryTimer);
+    const ws = socket;
+    socket = null;
+    ws?.close(1000);
+    onStatus("paused");
+  };
+
+  const onVisibilityChange = () => {
+    if (stopped) return;
+    if (visibility.isHidden()) {
+      clearTimeout(hiddenTimer);
+      hiddenTimer = setTimeout(pause, HIDDEN_DISCONNECT_MS);
+    } else {
+      clearTimeout(hiddenTimer);
+      if (paused) {
+        paused = false;
+        attempts = 0;
+        onStatus("connecting");
+        connect();
+      }
+    }
+  };
+
+  const unsubscribe = visibility.subscribe(onVisibilityChange);
+  connect();
+  if (visibility.isHidden()) onVisibilityChange(); // opened in a background tab
+
+  return () => {
+    stopped = true;
+    unsubscribe();
+    clearTimeout(retryTimer);
+    clearTimeout(hiddenTimer);
+    const ws = socket;
+    socket = null;
+    ws?.close(1000);
+  };
+}
+
+/**
+ * Keeps the board's live connection open while the component is mounted (see
+ * startLiveConnection), applies its events to the query cache, and reports its state. When the
+ * server says the session ended or access is gone it refetches instead of reconnecting, and the
+ * usual 401/404 handling takes over.
  *
  * Also returns who else has the board open (`presence` events); empty while disconnected,
  * since the list can't be trusted then.
@@ -152,27 +276,20 @@ export function useBoardLive(boardId: string): { status: LiveStatus; viewers: Vi
 
   useEffect(() => {
     if (!boardId) return;
-    let socket: WebSocket | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let attempts = 0;
-    let stopped = false;
-    const setStatus = (status: LiveStatus) =>
-      setState((current) => ({
-        boardId,
-        status,
-        viewers: status === "live" && current.boardId === boardId ? current.viewers : [],
-      }));
-
-    const connect = () => {
-      socket = new WebSocket(liveUrl(boardId));
-      socket.onopen = () => {
-        attempts = 0;
-        setStatus("live");
-      };
-      socket.onmessage = (message: MessageEvent<string>) => {
+    return startLiveConnection({
+      url: liveUrl(boardId),
+      createSocket: (url) => new WebSocket(url) as unknown as LiveSocket,
+      visibility: documentVisibility,
+      onStatus: (status) =>
+        setState((current) => ({
+          boardId,
+          status,
+          viewers: status === "live" && current.boardId === boardId ? current.viewers : [],
+        })),
+      onMessage: (raw) => {
         let data: unknown;
         try {
-          data = JSON.parse(message.data);
+          data = JSON.parse(raw);
         } catch {
           return;
         }
@@ -184,31 +301,12 @@ export function useBoardLive(boardId: string): { status: LiveStatus; viewers: Vi
         } else {
           applyEvent(queryClient, event.data);
         }
-      };
-      socket.onclose = (event) => {
-        if (stopped) return;
-        if (
-          event.code === LIVE_CLOSE_CODES.UNAUTHENTICATED ||
-          event.code === LIVE_CLOSE_CODES.NO_ACCESS
-        ) {
-          setStatus("offline");
-          void queryClient.invalidateQueries({ queryKey: queryKeys.me });
-          void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
-          return;
-        }
-        setStatus("reconnecting");
-        const backoff = Math.min(MAX_RETRY_MS, 1000 * 2 ** attempts);
-        attempts += 1;
-        retryTimer = setTimeout(connect, backoff / 2 + Math.random() * (backoff / 2));
-      };
-    };
-
-    connect();
-    return () => {
-      stopped = true;
-      clearTimeout(retryTimer);
-      socket?.close(1000);
-    };
+      },
+      onAccessLost: () => {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+      },
+    });
   }, [boardId, queryClient]);
 
   return state.boardId === boardId

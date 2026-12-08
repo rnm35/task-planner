@@ -308,14 +308,14 @@ request, checks it through nginx and scans it (see CI and security checks).
 ## Deployment (Azure)
 
 `infra/main.bicep` defines the Azure resources: one Container App running nginx and the API
-together (one origin, as locally), migrations as an init container before each new revision, a
-nightly cleanup job, and PostgreSQL 18 on a Flexible Server. `.github/workflows/deploy.yml`
+together (one origin, as locally), a migrations job that the deploy runs before the app moves
+to the new image, a nightly cleanup job, and PostgreSQL 18 on a Flexible Server. `.github/workflows/deploy.yml`
 deploys each commit on `main` that passes CI, signing in to Azure with GitHub's OIDC tokens (no
 stored Azure credentials), and waits for the new revision to be ready before smoke-testing it.
 Setup and costs: [infra/README.md](infra/README.md). Not deployed yet.
 
-Migrations take a PostgreSQL advisory lock, because replicas that start together each run them:
-without it, two concurrent runs on an empty database failed (`duplicate key value violates
+Migrations take a PostgreSQL advisory lock, so two runs can't interleave (for example the deploy's
+job and a manual run; an earlier version ran them in every starting replica): without it, two concurrent runs on an empty database failed (`duplicate key value violates
 unique constraint "pg_type_typname_nsp_index"` on `CREATE TABLE "boards"`); with it, three
 concurrent runs apply each migration once (`test/migrate.test.ts`).
 

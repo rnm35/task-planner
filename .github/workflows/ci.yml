@@ -138,6 +138,11 @@ jobs:
           curl --silent --fail --output /dev/null http://localhost:8080/
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost:8080/api/v1/me)
           test "$status" = 401 || { echo "expected 401 from /api/v1/me, got $status"; exit 1; }
+          # nginx's own responses carry the security headers (the API sets its own via helmet).
+          headers=$(curl --silent --fail --head http://localhost:8080/)
+          for header in content-security-policy strict-transport-security x-frame-options; do
+            grep -qi "^$header:" <<< "$headers" || { echo "missing $header on /"; exit 1; }
+          done
           # Neither container runs as root (the API image sets USER node; web is nginx-unprivileged).
           for service in api web; do
             uid=$(docker compose exec -T "$service" id -u)
