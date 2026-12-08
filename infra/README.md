@@ -6,7 +6,7 @@ it after CI passes on `main`, with the images CI has just tested, pinned by comm
 | Resource                                 | What for                                                                               |
 | ---------------------------------------- | -------------------------------------------------------------------------------------- |
 | Container App `taskplanner`              | nginx (ingress on 8080) and the API (localhost:3000) together: one origin, as locally  |
-| init container `migrate` (in the app)    | applies migrations before each new revision starts; serialised by an advisory lock     |
+| Container Apps job `taskplanner-migrate` | applies migrations; the deploy runs it before the app moves to the new image           |
 | Container Apps job `taskplanner-cleanup` | nightly `node dist/cleanup.js`: expired demo accounts, old rate-limit records          |
 | Container Apps environment (Consumption) | runs the app and the job; logs go to the workspace below                               |
 | Log Analytics workspace                  | container logs, with a daily ingestion cap of 0.15 GB                                  |

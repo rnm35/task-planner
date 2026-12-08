@@ -85,7 +85,43 @@ jobs:
           --resource-group "$RESOURCE_GROUP"
           --template-file infra/main.bicep
           --parameters "@$RUNNER_TEMP/parameters.json"
-      - name: Deploy
+      # Migrations run before the app changes image, so the new code never meets the old schema.
+      # So this deploys the template twice: first with the app kept on the image it runs now (only
+      # the migrate job changes), then, after the migrations, with the app on the new image.
+      # (On the very first deploy there is no app yet, so it starts on the new image straight away
+      # and serves errors for the minute until the migrations below have run.)
+      - name: Deploy the migrate job
+        run: |
+          current=$(az containerapp show --resource-group "$RESOURCE_GROUP" --name taskplanner \
+            --query "properties.template.containers[?name=='api'].image | [0]" --output tsv 2>/dev/null || true)
+          current_tag=${current##*:}
+          echo "app currently runs: ${current_tag:-nothing}"
+          az deployment group create \
+            --name "migrate-${SHA::12}" \
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file infra/main.bicep \
+            --parameters "@$RUNNER_TEMP/parameters.json" \
+            --parameters appImageTag="${current_tag:-$SHA}" \
+            --output none
+      - name: Run migrations
+        run: |
+          execution=$(az containerapp job start --resource-group "$RESOURCE_GROUP" \
+            --name taskplanner-migrate --query name --output tsv)
+          for _ in $(seq 1 60); do
+            status=$(az containerapp job execution show --resource-group "$RESOURCE_GROUP" \
+              --name taskplanner-migrate --job-execution-name "$execution" \
+              --query properties.status --output tsv)
+            echo "$execution: $status"
+            case "$status" in
+              Succeeded) exit 0 ;;
+              Failed|Stopped|Degraded) break ;;
+            esac
+            sleep 5
+          done
+          az containerapp job logs show --resource-group "$RESOURCE_GROUP" --name taskplanner-migrate \
+            --execution "$execution" --container migrate --tail 100 || true
+          exit 1
+      - name: Deploy the app
         id: deploy
         run: |
           outputs=$(az deployment group create \
@@ -96,8 +132,7 @@ jobs:
             --query properties.outputs --output json)
           echo "url=$(jq -r .appUrl.value <<< "$outputs")" >> "$GITHUB_OUTPUT"
           echo "fqdn=$(jq -r .appFqdn.value <<< "$outputs")" >> "$GITHUB_OUTPUT"
-      # The new revision serves only once its init container (migrations) has finished and the API
-      # reports ready. Wait for the revision itself to be running and healthy: the app's
+      # The new revision serves only once the API reports ready. Wait for the revision itself to be running and healthy: the app's
       # latestReadyRevisionName can name a revision whose replicas are crash-looping.
       - name: Wait for the new revision
         run: |

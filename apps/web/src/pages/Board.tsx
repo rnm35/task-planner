@@ -161,6 +161,7 @@ const LIVE_LABELS: Record<LiveStatus, { text: string; dot: string }> = {
   connecting: { text: "Connecting…", dot: "bg-muted-foreground" },
   live: { text: "Live", dot: "bg-green-500" },
   reconnecting: { text: "Reconnecting… changes by others may be delayed", dot: "bg-amber-500" },
+  paused: { text: "Paused while this tab is in the background", dot: "bg-muted-foreground" },
   offline: { text: "Not receiving live updates", dot: "bg-destructive" },
 };
 

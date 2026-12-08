@@ -19,8 +19,11 @@ param location string = resourceGroup().location
 @maxLength(20)
 param name string = 'taskplanner'
 
-@description('Image tag to run: the commit SHA that CI tested and published.')
+@description('Image tag to deploy: the commit SHA that CI tested and published. The migrate job runs it.')
 param imageTag string
+
+@description('Image tag for the app and the cleanup job. The deploy workflow passes the running tag first (so only the migrate job changes), runs the migrations, then deploys again with imageTag.')
+param appImageTag string = imageTag
 
 @description('Image name prefix on GitHub Container Registry; -api and -web are appended.')
 param imageRepository string = 'ghcr.io/rnm35/task-planner'
@@ -50,8 +53,9 @@ param emailFrom string = 'Task Planner <no-reply@localhost>'
 @maxValue(1)
 param minReplicas int = 0
 
-var apiImage = '${imageRepository}-api:${imageTag}'
-var webImage = '${imageRepository}-web:${imageTag}'
+var migrateImage = '${imageRepository}-api:${imageTag}'
+var apiImage = '${imageRepository}-api:${appImageTag}'
+var webImage = '${imageRepository}-web:${appImageTag}'
 var databaseName = 'taskplanner'
 var useResend = !empty(resendApiKey)
 
@@ -174,18 +178,6 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
       secrets: secrets
     }
     template: {
-      // Runs before the app's containers in every new replica. Migrations are idempotent and
-      // serialised with an advisory lock (src/db/migrate.ts), so replicas starting together are
-      // safe. Schema changes must keep working with the previous revision while it still serves.
-      initContainers: [
-        {
-          name: 'migrate'
-          image: apiImage
-          command: ['node', 'dist/migrate.js']
-          env: databaseUrlEnv
-          resources: { cpu: json('0.25'), memory: '0.5Gi' }
-        }
-      ]
       containers: [
         {
           name: 'web'
@@ -204,7 +196,17 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
           probes: [
             { type: 'Liveness', httpGet: { path: '/healthz', port: 3000 } }
             // Not ready until the database answers, so no traffic reaches a replica that can't serve it.
-            { type: 'Readiness', httpGet: { path: '/readyz', port: 3000 } }
+            // Checked every second (the default waits several between checks), because after a scale
+            // from zero the first visitor's request is held until this passes. The 3 s timeout and 5
+            // failures give a slow /readyz on 0.25 vCPU some room before a running replica is pulled.
+            {
+              type: 'Readiness'
+              httpGet: { path: '/readyz', port: 3000 }
+              initialDelaySeconds: 1
+              periodSeconds: 1
+              timeoutSeconds: 3
+              failureThreshold: 5
+            }
           ]
         }
       ]
@@ -214,6 +216,39 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
         maxReplicas: 2
         rules: [{ name: 'http', http: { metadata: { concurrentRequests: '50' } } }]
       }
+    }
+  }
+  dependsOn: [database, postgresAllowAzure]
+}
+
+// Database migrations, started by the deploy workflow before the app moves to the new image.
+// A job rather than an init container in the app: an init container ran in every new replica,
+// adding its start-up to every scale from zero. Migrations are idempotent and serialised with an
+// advisory lock (src/db/migrate.ts). Schema changes must keep working with the previous app
+// version, which still serves while they run.
+resource migrate 'Microsoft.App/jobs@2025-01-01' = {
+  name: '${name}-migrate'
+  location: location
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Manual'
+      manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }
+      replicaTimeout: 600
+      replicaRetryLimit: 0
+      secrets: [{ name: 'database-url', value: databaseUrl }]
+    }
+    template: {
+      containers: [
+        {
+          name: 'migrate'
+          image: migrateImage
+          command: ['node', 'dist/migrate.js']
+          env: databaseUrlEnv
+          resources: { cpu: json('0.25'), memory: '0.5Gi' }
+        }
+      ]
     }
   }
   dependsOn: [database, postgresAllowAzure]
