@@ -1,0 +1,91 @@
+# Deploying to Azure
+
+`main.bicep` describes everything the app runs on in Azure. `.github/workflows/deploy.yml` applies
+it after CI passes on `main`, with the images CI has just tested, pinned by commit SHA.
+
+| Resource                                 | What for                                                                               |
+| ---------------------------------------- | -------------------------------------------------------------------------------------- |
+| Container App `taskplanner`              | nginx (ingress on 8080) and the API (localhost:3000) together: one origin, as locally  |
+| init container `migrate` (in the app)    | applies migrations before each new revision starts; serialised by an advisory lock     |
+| Container Apps job `taskplanner-cleanup` | nightly `node dist/cleanup.js`: expired demo accounts, old rate-limit records          |
+| Container Apps environment (Consumption) | runs the app and the job; logs go to the workspace below                               |
+| Log Analytics workspace                  | container logs, with a daily ingestion cap of 0.15 GB                                  |
+| PostgreSQL Flexible Server, B1MS, PG 18  | the database (32 GB, 7-day backups, TLS required, firewall: Azure-hosted callers only) |
+
+The deploy workflow does nothing until the setup below has been done.
+
+## One-time setup
+
+Run these in **Azure Cloud Shell (Bash)** in the portal, signed in to the subscription you want
+to use. Replace the region if you prefer another one.
+
+```bash
+# 1. Resource providers the template uses (once per subscription).
+for ns in Microsoft.App Microsoft.OperationalInsights Microsoft.DBforPostgreSQL; do
+  az provider register --namespace "$ns" --wait
+done
+
+# 2. The resource group everything goes into.
+az group create --name rg-taskplanner --location uksouth
+
+# 3. An identity for GitHub Actions, allowed to manage that resource group only, that signs in
+#    with GitHub's OIDC tokens for this repository's "production" environment (no secret).
+appId=$(az ad app create --display-name github-task-planner-deploy --query appId --output tsv)
+az ad sp create --id "$appId"
+az ad app federated-credential create --id "$appId" --parameters '{
+  "name": "github-production",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "subject": "repo:rnm35/task-planner:environment:production",
+  "audiences": ["api://AzureADTokenExchange"]
+}'
+az role assignment create --assignee "$appId" --role Contributor \
+  --scope "$(az group show --name rg-taskplanner --query id --output tsv)"
+
+# 4. The three IDs GitHub needs (none of them is a secret, but keep them in secrets anyway).
+echo "AZURE_CLIENT_ID=$appId"
+az account show --query '{AZURE_TENANT_ID: tenantId, AZURE_SUBSCRIPTION_ID: id}' --output yaml
+```
+
+Then, in GitHub (**Settings → Environments → New environment**, name `production`), add these
+**environment secrets**:
+
+| Secret                    | Value                                                                   |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `AZURE_CLIENT_ID`         | from step 4                                                             |
+| `AZURE_TENANT_ID`         | from step 4                                                             |
+| `AZURE_SUBSCRIPTION_ID`   | from step 4                                                             |
+| `AUTH_SECRET`             | `openssl rand -base64 48`                                               |
+| `POSTGRES_ADMIN_PASSWORD` | `openssl rand -hex 24` (letters and digits only: it goes into a URL)    |
+| `RESEND_API_KEY`          | optional; without it, emails (and their links) only go to the API's log |
+
+Optionally, under the same environment, add yourself as a **required reviewer** so each deploy
+waits for your approval.
+
+Last, add a **repository variable** (**Settings → Secrets and variables → Actions → Variables**;
+a repository variable, not an environment one, because the workflow checks it before it picks
+the environment): `AZURE_RESOURCE_GROUP` = `rg-taskplanner`. Optionally also `EMAIL_FROM`, an
+address on a domain verified in Resend.
+
+Also worth doing once: a **budget** on the subscription (Cost Management → Budgets), e.g. £5 a
+month with email alerts at 50% and 100%. Budgets alert; they don't stop spending.
+
+## Deploying
+
+- Automatically: every push to `main` whose CI passes deploys that commit.
+- By hand: **Actions → Deploy → Run workflow**, optionally with a commit SHA whose images are on
+  GHCR (to roll back, deploy an earlier SHA; migrations only ever move forward, so the older
+  code must work with the newer schema).
+
+The workflow previews the changes (`what-if`), deploys, waits until the new revision is running
+and ready (its migrations have finished and the API's `/readyz` answers), then checks the site
+and that `/api/v1/me` answers 401 without a session. The first deploy takes longer: creating the
+PostgreSQL server alone takes several minutes.
+
+## Costs
+
+Sized for the free amounts, as listed on Azure's free services page (read 8 Dec 2026):
+Container Apps' monthly grant (180,000 vCPU-seconds, 360,000 GiB-seconds, 2 million requests;
+the app uses 0.5 vCPU and 1 GiB per replica while running, 0 when scaled to zero) and one B1MS
+PostgreSQL server for the first 12 months of a new account. After that the server is charged;
+pointing `DATABASE_URL` at another PostgreSQL (e.g. Neon) is the alternative. `minReplicas=1`
+(no cold starts) keeps a replica running all month, which is more than the grant.

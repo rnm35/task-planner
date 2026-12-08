@@ -305,6 +305,20 @@ API on :3000, migrations run first). Neither container runs as root: the API ima
 proxies `/api` to set by `API_UPSTREAM` (default `api:3000`). CI starts this stack on every pull
 request, checks it through nginx and scans it (see CI and security checks).
 
+## Deployment (Azure)
+
+`infra/main.bicep` defines the Azure resources: one Container App running nginx and the API
+together (one origin, as locally), migrations as an init container before each new revision, a
+nightly cleanup job, and PostgreSQL 18 on a Flexible Server. `.github/workflows/deploy.yml`
+deploys each commit on `main` that passes CI, signing in to Azure with GitHub's OIDC tokens (no
+stored Azure credentials), and waits for the new revision to be ready before smoke-testing it.
+Setup and costs: [infra/README.md](infra/README.md). Not deployed yet.
+
+Migrations take a PostgreSQL advisory lock, because replicas that start together each run them:
+without it, two concurrent runs on an empty database failed (`duplicate key value violates
+unique constraint "pg_type_typname_nsp_index"` on `CREATE TABLE "boards"`); with it, three
+concurrent runs apply each migration once (`test/migrate.test.ts`).
+
 ## Scripts (repo root)
 
 | Command                                     | Purpose                                            |
@@ -329,9 +343,9 @@ request, checks it through nginx and scans it (see CI and security checks).
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
 | `apps/web`        | 49 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 87 unit + 395 integration against a real PostgreSQL         |
+| `apps/api`        | 87 unit + 396 integration against a real PostgreSQL         |
 
-601 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4). A full run takes
+602 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4; 8 Dec 2026). A full run takes
 about 2.5 minutes, almost all of it in the API integration tests.
 
 **Coverage** (`pnpm test:coverage`, Vitest with V8 coverage; 5 Dec 2026). Every source file
