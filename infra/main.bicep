@@ -148,6 +148,9 @@ var apiEnv = concat(databaseUrlEnv, [
   { name: 'RATE_LIMIT_ENABLED', value: 'true' }
   { name: 'LOG_LEVEL', value: 'info' }
   { name: 'EMAIL_TRANSPORT', value: useResend ? 'resend' : 'console' }
+  // Without a Resend key this is a demo deployment: the API refuses console email in production
+  // unless told explicitly, so say so. Sign-up links then only appear in the logs.
+  { name: 'ALLOW_CONSOLE_EMAIL', value: useResend ? 'false' : 'true' }
   { name: 'EMAIL_FROM', value: emailFrom }
 ], useResend ? [{ name: 'RESEND_API_KEY', secretRef: 'resend-api-key' }] : [])
 
