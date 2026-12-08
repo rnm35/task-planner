@@ -11,6 +11,16 @@ map $http_upgrade $connection_upgrade {
   ""      close;
 }
 
+# The scheme the browser used. Behind a TLS-terminating proxy (Azure Container Apps' ingress, which
+# overwrites X-Forwarded-Proto with what the client really used) that's its header, since nginx
+# itself only sees plain http; with nginx at the edge (docker compose) there is no such header
+# and it's nginx's own scheme. A client could send the header to a compose stack, but the API
+# uses it only to rebuild the request URL it hands to the auth library, not for any decision.
+map $http_x_forwarded_proto $forwarded_proto {
+  default $http_x_forwarded_proto;
+  ""      $scheme;
+}
+
 server {
   # The unprivileged image runs nginx as a non-root user, which can't bind ports below 1024.
   listen 8080;
@@ -23,10 +33,11 @@ server {
     proxy_pass http://${API_UPSTREAM};
     proxy_set_header Host $host;
     proxy_set_header X-Request-Id $request_id;
-    # Appends the connecting client's address; the API trusts exactly one proxy hop
-    # (TRUST_PROXY=1), so it reads this last entry and ignores anything the client sent.
+    # Appends the connecting address. Under compose nginx is the only proxy (TRUST_PROXY=1: the
+    # API believes this last entry and ignores anything the client sent). On Azure the ingress
+    # appends the client's address first, so nginx's entry is the ingress itself (TRUST_PROXY=2).
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
