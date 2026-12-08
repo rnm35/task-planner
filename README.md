@@ -448,8 +448,19 @@ user's connection.
 "Delivered" is changes received by listeners against writes × 20 listeners: none were lost.
 At 200 users the API served 638 requests a second. A handful of task edits got a 409 (two
 virtual users sharing an account raced; 1 and 2 respectively), which the test counts as a
-correct answer. The same script runs against the Docker stack (nginx in front) from the
-manual "Load test" workflow in GitHub Actions; see CI below.
+correct answer.
+
+The same script against the production containers (nginx → API → PostgreSQL 18, from
+`docker compose`) on a GitHub-hosted runner, from the manual "Load test" workflow (8 Dec 2026,
+run 48072229051; AMD EPYC 9V45, 4 vCPUs, 16 GB, Ubuntu 24.04; k6 on the same runner), with the
+defaults of 50 API users, 20 listeners and a 2-minute hold:
+
+| API users | Requests | Failed | API p50 | API p95 | API p99 | Fan-out p50 | Fan-out p95 | Delivered      |
+| --------: | -------: | -----: | ------: | ------: | ------: | ----------: | ----------: | -------------- |
+|        50 |   26,979 |      0 |  4.0 ms | 11.3 ms | 21.1 ms |        7 ms |       15 ms | 5,600 of 5,600 |
+
+This is a different machine from the local run, and it goes through nginx and Docker's
+networking, so the two tables aren't a like-for-like comparison of either factor.
 
 ## CI and security checks
 
@@ -472,7 +483,7 @@ fixed (the migration step required the auth secret).
   workflows, on pull requests, on `main` and weekly.
 - **Load test** (`load-test.yml`, started by hand): the Docker stack with rate limits off,
   then the k6 script through nginx, with user counts and duration as inputs. It records the
-  runner's hardware and uploads k6's summary. Not run on GitHub yet.
+  runner's hardware and uploads k6's summary. First run: see Performance.
 - **Dependabot** (`dependabot.yml`): weekly update PRs for npm, Actions, Docker base images and
   compose (minor and patch updates grouped). Actions are pinned to commit SHAs, since a tag can
   be moved.
