@@ -343,9 +343,9 @@ concurrent runs apply each migration once (`test/migrate.test.ts`).
 | ----------------- | ----------------------------------------------------------- |
 | `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
 | `apps/web`        | 49 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 87 unit + 396 integration against a real PostgreSQL         |
+| `apps/api`        | 88 unit + 396 integration against a real PostgreSQL         |
 
-602 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4; 8 Dec 2026). A full run takes
+603 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4; 8 Dec 2026). A full run takes
 about 2.5 minutes, almost all of it in the API integration tests.
 
 **Coverage** (`pnpm test:coverage`, Vitest with V8 coverage; 5 Dec 2026). Every source file

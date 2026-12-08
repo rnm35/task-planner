@@ -49,14 +49,14 @@ az account show --query '{AZURE_TENANT_ID: tenantId, AZURE_SUBSCRIPTION_ID: id}'
 Then, in GitHub (**Settings → Environments → New environment**, name `production`), add these
 **environment secrets**:
 
-| Secret                    | Value                                                                   |
-| ------------------------- | ----------------------------------------------------------------------- |
-| `AZURE_CLIENT_ID`         | from step 4                                                             |
-| `AZURE_TENANT_ID`         | from step 4                                                             |
-| `AZURE_SUBSCRIPTION_ID`   | from step 4                                                             |
-| `AUTH_SECRET`             | `openssl rand -base64 48`                                               |
-| `POSTGRES_ADMIN_PASSWORD` | `openssl rand -hex 24` (letters and digits only: it goes into a URL)    |
-| `RESEND_API_KEY`          | optional; without it, emails (and their links) only go to the API's log |
+| Secret                    | Value                                                                                                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AZURE_CLIENT_ID`         | from step 4                                                                                                                                                                                |
+| `AZURE_TENANT_ID`         | from step 4                                                                                                                                                                                |
+| `AZURE_SUBSCRIPTION_ID`   | from step 4                                                                                                                                                                                |
+| `AUTH_SECRET`             | `openssl rand -base64 48`                                                                                                                                                                  |
+| `POSTGRES_ADMIN_PASSWORD` | `openssl rand -hex 24` (letters and digits only: it goes into a URL)                                                                                                                       |
+| `RESEND_API_KEY`          | optional; without it the app runs as a demo (`ALLOW_CONSOLE_EMAIL=true`): emails and their links only go to the API's log, so sign-up can't be confirmed and visitors use the demo account |
 
 Optionally, under the same environment, add yourself as a **required reviewer** so each deploy
 waits for your approval.

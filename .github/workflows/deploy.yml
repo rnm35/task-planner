@@ -97,17 +97,21 @@ jobs:
           echo "url=$(jq -r .appUrl.value <<< "$outputs")" >> "$GITHUB_OUTPUT"
           echo "fqdn=$(jq -r .appFqdn.value <<< "$outputs")" >> "$GITHUB_OUTPUT"
       # The new revision serves only once its init container (migrations) has finished and the API
-      # reports ready. Wait for that, so a failed migration fails this run instead of passing quietly.
+      # reports ready. Wait for the revision itself to be running and healthy: the app's
+      # latestReadyRevisionName can name a revision whose replicas are crash-looping.
       - name: Wait for the new revision
         run: |
+          latest=$(az containerapp show --resource-group "$RESOURCE_GROUP" --name taskplanner \
+            --query properties.latestRevisionName --output tsv)
           for _ in $(seq 1 60); do
-            read -r latest ready <<< "$(az containerapp show --resource-group "$RESOURCE_GROUP" --name taskplanner \
-              --query '[properties.latestRevisionName, properties.latestReadyRevisionName]' --output tsv | tr '\n' ' ')"
-            if [ "$latest" = "$ready" ]; then echo "ready: $ready"; exit 0; fi
-            state=$(az containerapp revision show --resource-group "$RESOURCE_GROUP" --name taskplanner \
-              --revision "$latest" --query properties.runningState --output tsv)
-            echo "waiting for $latest ($state)"
-            case "$state" in Failed|Degraded) break ;; esac
+            read -r running health <<< "$(az containerapp revision show --resource-group "$RESOURCE_GROUP" \
+              --name taskplanner --revision "$latest" \
+              --query '[properties.runningState, properties.healthState]' --output tsv | tr '\n' ' ')"
+            echo "$latest: $running / $health"
+            case "$running/$health" in
+              Running/Healthy|RunningAtMaxScale/Healthy) exit 0 ;;
+              Failed/*|Degraded/*) break ;;
+            esac
             sleep 10
           done
           az containerapp logs show --resource-group "$RESOURCE_GROUP" --name taskplanner \
@@ -117,7 +121,9 @@ jobs:
         env:
           URL: ${{ steps.deploy.outputs.url }}
         run: |
-          curl --silent --fail --output /dev/null --retry 10 --retry-delay 6 --retry-all-errors "$URL/"
-          status=$(curl --silent --output /dev/null --write-out '%{http_code}' "$URL/api/v1/me")
+          # Time limits on every request: an ingress with no ready replica holds requests open instead
+          # of failing them, which would otherwise hang this step until the job times out.
+          curl --silent --fail --output /dev/null --connect-timeout 10 --max-time 20 --retry 10 --retry-delay 6 --retry-all-errors "$URL/"
+          status=$(curl --silent --output /dev/null --connect-timeout 10 --max-time 20 --write-out '%{http_code}' "$URL/api/v1/me")
           test "$status" = 401 || { echo "expected 401 from /api/v1/me, got $status"; exit 1; }
           echo "Deployed $SHA to $URL"

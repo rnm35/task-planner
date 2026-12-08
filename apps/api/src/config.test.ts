@@ -42,6 +42,24 @@ describe("loadConfig", () => {
     expect(loadConfig(local).EMAIL_TRANSPORT).toBe("console");
   });
 
+  it("lets a deployed demo print emails only when that is asked for explicitly", () => {
+    const deployed = {
+      ...REQUIRED,
+      NODE_ENV: "production",
+      APP_ORIGIN: "https://tasks.example.com",
+    };
+    expect(loadConfig({ ...deployed, ALLOW_CONSOLE_EMAIL: "true" })).toMatchObject({
+      EMAIL_TRANSPORT: "console",
+      ALLOW_CONSOLE_EMAIL: true,
+    });
+    expect(() => loadConfig({ ...deployed, ALLOW_CONSOLE_EMAIL: "false" })).toThrow(
+      /EMAIL_TRANSPORT/,
+    );
+    expect(() => loadConfig({ ...deployed, ALLOW_CONSOLE_EMAIL: "maybe" })).toThrow(
+      /ALLOW_CONSOLE_EMAIL/,
+    );
+  });
+
   it("requires an API key for the resend transport", () => {
     expect(() => loadConfig({ ...REQUIRED, EMAIL_TRANSPORT: "resend" })).toThrow(/RESEND_API_KEY/);
     expect(() =>

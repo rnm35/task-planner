@@ -27,3 +27,6 @@ process.once("SIGTERM", (signal) => void shutdown(signal));
 process.once("SIGINT", (signal) => void shutdown(signal));
 
 await app.listen({ host: config.HOST, port: config.PORT });
+if (config.NODE_ENV === "production" && config.ALLOW_CONSOLE_EMAIL) {
+  app.log.warn("ALLOW_CONSOLE_EMAIL is set: emails are printed to this log, not sent");
+}
