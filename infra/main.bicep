@@ -48,10 +48,13 @@ param resendApiKey string = ''
 @description('From address for emails, on a domain verified in Resend (only used with a key).')
 param emailFrom string = 'Task Planner <no-reply@localhost>'
 
-@description('0: scale to zero when idle (free, but the first visit waits for a cold start). 1: always one replica.')
+// 1 by default: a scale from zero measured 27-32 s (8-9 Dec 2026), mostly the platform starting a
+// replica and the API loading on 0.25 vCPU, which is too long for a link someone clicks once.
+// One idle replica costs roughly $14 a month at UK South list prices (infra/README.md, Costs).
+@description('0: scale to zero when idle (free, but the first visit waits ~30 s). 1: always one replica.')
 @minValue(0)
 @maxValue(1)
-param minReplicas int = 0
+param minReplicas int = 1
 
 var migrateImage = '${imageRepository}-api:${imageTag}'
 var apiImage = '${imageRepository}-api:${appImageTag}'
@@ -194,7 +197,14 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
           env: apiEnv
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
           probes: [
-            { type: 'Liveness', httpGet: { path: '/healthz', port: 3000 } }
+            // A 3 s timeout, not the 1 s default: on 0.25 vCPU /healthz once took longer than 1 s
+            // while the API was serving normally, and enough misses in a row restart the container.
+            {
+              type: 'Liveness'
+              httpGet: { path: '/healthz', port: 3000 }
+              timeoutSeconds: 3
+              failureThreshold: 3
+            }
             // Not ready until the database answers, so no traffic reaches a replica that can't serve it.
             // Checked every second (the default waits several between checks), because after a scale
             // from zero the first visitor's request is held until this passes. The 3 s timeout and 5

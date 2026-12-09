@@ -87,5 +87,15 @@ Sized for the free amounts, as listed on Azure's free services page (read 8 Dec 
 Container Apps' monthly grant (180,000 vCPU-seconds, 360,000 GiB-seconds, 2 million requests;
 the app uses 0.5 vCPU and 1 GiB per replica while running, 0 when scaled to zero) and one B1MS
 PostgreSQL server for the first 12 months of a new account. After that the server is charged;
-pointing `DATABASE_URL` at another PostgreSQL (e.g. Neon) is the alternative. `minReplicas=1`
-(no cold starts) keeps a replica running all month, which is more than the grant.
+pointing `DATABASE_URL` at another PostgreSQL (e.g. Neon) is the alternative.
+
+**Always on (`minReplicas=1`, the default).** Scaling to zero is free, but the first request
+after a quiet spell took 27-32 s (measured 8-9 Dec 2026: about 15 s of the platform scheduling
+the replica, pulling images and preparing it, then the API loading on 0.25 vCPU and passing its
+readiness check). So one replica stays running. Azure bills a running replica at an idle rate
+while it isn't starting, serving requests or using more than ~0.01 vCPU. At the UK South
+Consumption list prices (Azure retail prices API, read 9 Dec 2026, USD: vCPU $0.000034/s active,
+$0.000004/s idle; memory $0.000004 per GiB-second either way), 0.5 vCPU and 1 GiB idle for a
+month (~2.63 M seconds) after the free grant is about $4.54 + $9.07, roughly **$14 a month**, plus
+about $0.05 for each hour of real use. If the API never counted as idle it would be about $48:
+check Cost Management after a few days to see which. Set `minReplicas=0` to go back to free.
