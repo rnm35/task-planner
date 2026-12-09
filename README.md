@@ -10,7 +10,10 @@ production-grade, multi-user app. The original version is the first commit in th
 > password with email verification, password reset, and two-step verification (TOTP). The data
 > model and API are multi-tenant: shared workspaces with owner/editor/viewer roles and invite
 > links, with authorisation on every request, and abuse limits on sign-in and email. A "Try the
-> demo" button gives each visitor a throwaway account. Nothing is deployed yet.
+> demo" button gives each visitor a throwaway account. Boards update live over WebSockets.
+>
+> **Live demo:** https://taskplanner.wonderfulgrass-882f13a2.uksouth.azurecontainerapps.io
+> (Azure Container Apps, UK South). Click **Try the demo**: no sign-up.
 
 ---
 
@@ -78,6 +81,23 @@ apps/api          Fastify API
   src/repositories/ SQL only (Drizzle); accept a db or a transaction
   src/db/           schema.ts, generated SQL migrations, migrate + seed scripts
 apps/web          React SPA; typed API client that validates responses with the shared schemas
+```
+
+How it runs on Azure (`infra/main.bicep`):
+
+```mermaid
+flowchart LR
+  browser["Browser<br/>React SPA"] -- "HTTPS + WebSocket" --> ingress["Container Apps ingress<br/>(TLS, 1-2 replicas)"]
+  subgraph app["Container App: one replica"]
+    nginx["nginx :8080<br/>static files, security headers"] -- "/api (localhost)" --> api["Fastify API :3000"]
+  end
+  ingress --> nginx
+  api -- "SQL + LISTEN/NOTIFY<br/>(TLS)" --> pg[("PostgreSQL 18<br/>Flexible Server B1MS")]
+  migrate["Job: migrate<br/>(each deploy)"] --> pg
+  cleanup["Job: cleanup<br/>(nightly)"] --> pg
+  gha["GitHub Actions<br/>(OIDC, no stored keys)"] -. "deploy" .-> app
+  gha -. "start" .-> migrate
+  ghcr["GHCR images<br/>(api, web)"] -. "pull" .-> app
 ```
 
 **Why a separate SPA and API, not Next.js?** Real-time collaboration runs over
@@ -311,8 +331,20 @@ request, checks it through nginx and scans it (see CI and security checks).
 together (one origin, as locally), a migrations job that the deploy runs before the app moves
 to the new image, a nightly cleanup job, and PostgreSQL 18 on a Flexible Server. `.github/workflows/deploy.yml`
 deploys each commit on `main` that passes CI, signing in to Azure with GitHub's OIDC tokens (no
-stored Azure credentials), and waits for the new revision to be ready before smoke-testing it.
-Setup and costs: [infra/README.md](infra/README.md). Not deployed yet.
+stored Azure credentials). Each deploy runs the template twice: first with the app left on the
+image it is running (only the migrations job changes), then, once the migrations job has
+succeeded, with the app on the new image. So new code never meets the old schema. The workflow
+then waits for the new revision to be running and healthy (failing fast and printing the logs if
+it isn't) and smoke-tests it through the public URL. Setup and costs:
+[infra/README.md](infra/README.md).
+
+Live since 8 Dec 2026 at the URL above. One replica is always running, because a start from zero
+took about 30 s (measured below); a second starts under load. That costs roughly $14 a month;
+everything else is inside Azure's free amounts (costs: [infra/README.md](infra/README.md)). An
+open board tab disconnects its live connection after a minute in the background, so a
+forgotten tab doesn't keep a second replica, or a scaled-to-zero deployment, awake. Until a
+domain is verified for email, the deployment runs as a demo: emails (and their links) go to the
+API's log, so new sign-ups can't be confirmed and visitors use the demo button.
 
 Migrations take a PostgreSQL advisory lock, so two runs can't interleave (for example the deploy's
 job and a manual run; an earlier version ran them in every starting replica): without it, two concurrent runs on an empty database failed (`duplicate key value violates
@@ -478,6 +510,33 @@ defaults of 50 API users, 20 listeners and a 2-minute hold:
 This is a different machine from the local run, and it goes through nginx and Docker's
 networking, so the two tables aren't a like-for-like comparison of either factor.
 
+**Live deployment** (Azure Container Apps, UK South; 8 Dec 2026). From a home broadband
+connection in the UK (Windows 10), with rate limits on as in production:
+
+- **Latency**: `load/board.k6.js` with 1 API user, 2 listeners and 1 write a second for 2 minutes
+  (kept under the 300 requests a minute per-IP limit). 0 of 555 requests failed, and all 242
+  expected deliveries arrived.
+
+  | API p50 | API p95 | API p99 | Fan-out p50 | Fan-out p95 | Fan-out p99 |
+  | ------: | ------: | ------: | ----------: | ----------: | ----------: |
+  |   31 ms |   64 ms |  110 ms |       43 ms |       59 ms |      221 ms |
+
+  For scale: a TCP round trip to the region took about 12 ms and a new TLS connection about
+  35 ms more (curl, 5 samples). Most of the time is the network, not the server.
+
+- **Idle WebSockets**: the ingress documents a 240 s request timeout. A board socket with no
+  client traffic stayed open for the full 10-minute test (19 server pings, one every 30 s), then
+  closed normally, so quiet boards aren't disconnected.
+
+- **Cold start** (why the app is always on): with the app scaled to zero, the first
+  `GET /api/v1/me` after 10 idle minutes took 31.3 s, 27.3 s and 32.4 s (curl, 8 Dec), and
+  29.0 s after a night idle following two fixes (9 Dec): readiness checked every second, and
+  migrations moved out of every replica's start-up into a job run once per deploy. The platform's
+  system log for that start: ~2 s to schedule the replica, 5.4 s pulling the images (API 107 MB,
+  web 23 MB, in parallel), 6.1 s before the containers were created, then ~14 s for the API to
+  load and pass its readiness check on 0.25 vCPU (it listens after ~2.5 s on one desktop core,
+  ~2.3 s of that loading libraries). Warm requests took 0.11 s.
+
 ## CI and security checks
 
 GitHub Actions workflows in `.github/`. All of them passed on 5 Dec 2026 (GitHub's
@@ -534,8 +593,8 @@ critical advisories.
 ## Limitations and roadmap
 
 - No passkeys yet.
-- Nothing schedules `pnpm db:cleanup` yet (it is meant to run nightly once deployed). Until then,
-  expired demo accounts are refused at once and deleted whenever a new demo starts.
+- Expired demo accounts are refused at once, deleted whenever a new demo starts, and swept by
+  a nightly job on Azure; locally nothing schedules `pnpm db:cleanup`.
 - The JSON API's per-IP limit is counted in memory, so each API instance counts separately (the
   auth limits are shared through PostgreSQL).
 - Invites are shareable links only; they aren't emailed yet.
@@ -543,8 +602,11 @@ critical advisories.
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- No deployment yet. The load-test numbers come from one machine with no network in between,
-  so they show the server's own cost, not what a user far away would see. End-to-end tests run in Chromium only, against
+- The deployment emails nothing yet (no verified domain): sign-up links go to the server log, so
+  only the demo button works there. If it were scaled to zero to save cost, the first visit
+  after a quiet spell would wait about 30 s. The high-load numbers come from one machine with no network in
+  between; the live numbers are from a light load only (the free tier and the rate limits).
+  End-to-end tests run in Chromium only, against
   the dev server rather than the production build. Lighthouse runs against `vite preview`, so
   it doesn't see nginx's compression, caching or security headers.
 - AI task entry hasn't been run against the real Claude API yet, and there is no accuracy
