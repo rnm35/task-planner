@@ -48,6 +48,10 @@ param resendApiKey string = ''
 @description('From address for emails, on a domain verified in Resend (only used with a key).')
 param emailFrom string = 'Task Planner <no-reply@localhost>'
 
+@description('Where alerts are emailed (server errors, container restarts). Empty: no alerts are created.')
+@secure()
+param alertEmail string = ''
+
 // 1 by default: a scale from zero measured 27-32 s (8-9 Dec 2026), mostly the platform starting a
 // replica and the API loading on 0.25 vCPU, which is too long for a link someone clicks once.
 // One idle replica costs roughly $14 a month at UK South list prices (infra/README.md, Costs).
@@ -291,6 +295,84 @@ resource cleanup 'Microsoft.App/jobs@2025-01-01' = {
     }
   }
   dependsOn: [database, postgresAllowAzure]
+}
+
+// Alerts: free metric alerts (the first 10 monitored metric time series a month cost nothing;
+// each rule below watches one) emailing through one action group (1,000 emails a month free).
+// Uptime is checked from outside by .github/workflows/uptime.yml, which is free in a public repo;
+// an Azure availability test would cost per run. Created only when alertEmail is set.
+var alertsEnabled = !empty(alertEmail)
+
+resource alertEmails 'Microsoft.Insights/actionGroups@2023-01-01' = if (alertsEnabled) {
+  name: '${name}-alerts'
+  location: 'global'
+  properties: {
+    groupShortName: 'tp-alerts'
+    enabled: true
+    emailReceivers: [{ name: 'owner', emailAddress: alertEmail, useCommonAlertSchema: true }]
+  }
+}
+
+// Any 5xx response from the app in a 15-minute window. The API answers expected failures with
+// 4xx, so a 5xx means a bug, a database outage, or a replica that can't serve.
+resource serverErrorsAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (alertsEnabled) {
+  name: '${name}-server-errors'
+  location: 'global'
+  properties: {
+    description: 'The task planner answered with a 5xx status. Check the API logs (infra/README.md).'
+    severity: 1
+    enabled: true
+    scopes: [app.id]
+    evaluationFrequency: 'PT15M'
+    windowSize: 'PT15M'
+    autoMitigate: true
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          criterionType: 'StaticThresholdCriterion'
+          name: 'server-errors'
+          metricNamespace: 'Microsoft.App/containerApps'
+          metricName: 'Requests'
+          dimensions: [{ name: 'statusCodeCategory', operator: 'Include', values: ['5xx'] }]
+          operator: 'GreaterThan'
+          threshold: 0
+          timeAggregation: 'Total'
+        }
+      ]
+    }
+    actions: [{ actionGroupId: alertEmails.id }]
+  }
+}
+
+// A container restarted: a crash, or a failed liveness probe (the API stopped answering).
+resource restartsAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (alertsEnabled) {
+  name: '${name}-restarts'
+  location: 'global'
+  properties: {
+    description: 'A task planner container restarted. Check the system and API logs (infra/README.md).'
+    severity: 2
+    enabled: true
+    scopes: [app.id]
+    evaluationFrequency: 'PT15M'
+    windowSize: 'PT15M'
+    autoMitigate: true
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          criterionType: 'StaticThresholdCriterion'
+          name: 'restarts'
+          metricNamespace: 'Microsoft.App/containerApps'
+          metricName: 'RestartCount'
+          operator: 'GreaterThan'
+          threshold: 0
+          timeAggregation: 'Total'
+        }
+      ]
+    }
+    actions: [{ actionGroupId: alertEmails.id }]
+  }
 }
 
 output appUrl string = appOrigin

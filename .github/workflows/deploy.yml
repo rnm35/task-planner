@@ -59,6 +59,7 @@ jobs:
           POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
         # A parameters file (in the runner's temp directory, gone with the runner) keeps the
         # secrets off the command line.
         run: |
@@ -67,6 +68,7 @@ jobs:
             --arg authSecret "$AUTH_SECRET" \
             --arg postgresAdminPassword "$POSTGRES_ADMIN_PASSWORD" \
             --arg resendApiKey "$RESEND_API_KEY" \
+            --arg alertEmail "$ALERT_EMAIL" \
             --arg emailFrom "${EMAIL_FROM:-Task Planner <no-reply@localhost>}" \
             '{
               "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
@@ -76,6 +78,7 @@ jobs:
                 authSecret: { value: $authSecret },
                 postgresAdminPassword: { value: $postgresAdminPassword },
                 resendApiKey: { value: $resendApiKey },
+                alertEmail: { value: $alertEmail },
                 emailFrom: { value: $emailFrom }
               }
             }' > "$RUNNER_TEMP/parameters.json"

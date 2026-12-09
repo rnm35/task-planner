@@ -1,0 +1,44 @@
+# Checks the live app from outside every 15 minutes, the same checks as the deploy's smoke test:
+# the page loads, and the API answers (401 without a session). A failed run is the alert: GitHub
+# emails the person who last changed this schedule. Free in a public repository, where an Azure
+# availability test would be billed per run. The Azure side (5xx responses, restarts) is covered
+# by metric alerts in infra/main.bicep.
+#
+# GitHub may start scheduled runs a few minutes late, and turns schedules off after 60 days without
+# a commit (it emails first; re-enable under Actions).
+name: Uptime
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *" # every 15 min, off the hour when GitHub's scheduler is busiest
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Live app answers
+    # Not in forks, which would otherwise check this deployment too.
+    if: github.repository == 'rnm35/task-planner'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      URL: https://taskplanner.wonderfulgrass-882f13a2.uksouth.azurecontainerapps.io
+    steps:
+      - name: Page and API
+        # Three tries 20 s apart before failing, so one slow moment or network blip doesn't alert;
+        # a time limit on each request, because a stuck ingress holds requests instead of failing.
+        run: |
+          check() {
+            curl --silent --fail --output /dev/null --connect-timeout 10 --max-time 20 "$URL/" || return 1
+            status=$(curl --silent --output /dev/null --connect-timeout 10 --max-time 20 \
+              --write-out '%{http_code}' "$URL/api/v1/me")
+            [ "$status" = 401 ] || { echo "/api/v1/me answered $status, expected 401"; return 1; }
+          }
+          for attempt in 1 2 3; do
+            if check; then echo "up (attempt $attempt)"; exit 0; fi
+            echo "attempt $attempt failed"
+            [ "$attempt" -lt 3 ] && sleep 20
+          done
+          echo "::error::$URL is down or not answering as expected"
+          exit 1

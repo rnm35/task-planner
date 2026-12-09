@@ -338,6 +338,10 @@ then waits for the new revision to be running and healthy (failing fast and prin
 it isn't) and smoke-tests it through the public URL. Setup and costs:
 [infra/README.md](infra/README.md).
 
+Monitoring costs nothing: a scheduled GitHub Actions workflow checks the live site every 15
+minutes (a failed run emails the owner), and Azure metric alerts email on any 5xx response or
+container restart.
+
 Live since 8 Dec 2026 at the URL above. One replica is always running, because a start from zero
 took about 30 s (measured below); a second starts under load. That costs roughly $14 a month;
 everything else is inside Azure's free amounts (costs: [infra/README.md](infra/README.md)). An
@@ -530,9 +534,9 @@ connection in the UK (Windows 10), with rate limits on as in production:
 
 - **Cold start** (why the app is always on): with the app scaled to zero, the first
   `GET /api/v1/me` after 10 idle minutes took 31.3 s, 27.3 s and 32.4 s (curl, 8 Dec), and
-  29.0 s after a night idle following two fixes (9 Dec): readiness checked every second, and
-  migrations moved out of every replica's start-up into a job run once per deploy. The platform's
-  system log for that start: ~2 s to schedule the replica, 5.4 s pulling the images (API 107 MB,
+  29.0 s after a night idle, then 22.0 s and 22.2 s after 10 idle minutes (9 Dec), following
+  two fixes: readiness checked every second, and migrations moved out of every replica's start-up
+  into a job run once per deploy. The platform's system log for the 29.0 s start: ~2 s to schedule the replica, 5.4 s pulling the images (API 107 MB,
   web 23 MB, in parallel), 6.1 s before the containers were created, then ~14 s for the API to
   load and pass its readiness check on 0.25 vCPU (it listens after ~2.5 s on one desktop core,
   ~2.3 s of that loading libraries). Warm requests took 0.11 s.
