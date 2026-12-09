@@ -375,23 +375,23 @@ concurrent runs apply each migration once (`test/migrate.test.ts`).
 
 ## Testing
 
-| Package           | Tests                                                       |
-| ----------------- | ----------------------------------------------------------- |
-| `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones) |
-| `apps/web`        | 49 unit (API client, sorting without mutation, form ↔ API)  |
-| `apps/api`        | 88 unit + 396 integration against a real PostgreSQL         |
+| Package           | Tests                                                                       |
+| ----------------- | --------------------------------------------------------------------------- |
+| `packages/shared` | 70 unit (schemas, permissions, date helpers in 5 timezones)                 |
+| `apps/web`        | 58 unit (API client, sorting without mutation, form ↔ API, live connection) |
+| `apps/api`        | 88 unit + 396 integration against a real PostgreSQL                         |
 
-603 tests in total, all passing (Windows 10 / Node 22.20 / PostgreSQL 18.4; 8 Dec 2026). A full run takes
-about 2.5 minutes, almost all of it in the API integration tests.
+612 tests in total, all passing (`pnpm test`; Windows 10, Ryzen 5 5600X, Node 22.20, PostgreSQL
+18.4; 9 Dec 2026). The run took 201 s, almost all of it in the API integration tests.
 
-**Coverage** (`pnpm test:coverage`, Vitest with V8 coverage; 5 Dec 2026). Every source file
+**Coverage** (`pnpm test:coverage`, Vitest with V8 coverage; 9 Dec 2026). Every source file
 counts, including files no test imports:
 
 | Package           | Lines | Branches | What it means                                                                                                                                              |
 | ----------------- | ----: | -------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/shared` |  100% |     100% | Mostly declarative schemas, so this is easier to reach than it looks                                                                                       |
-| `apps/api`        | 90.8% |    83.2% | Unit and integration tests together                                                                                                                        |
-| `apps/web`        | 10.8% |    12.1% | Unit tests only: the logic in `src/lib` is tested (36.9% of its lines); components and pages are covered by the browser tests, which this figure can't see |
+| `apps/api`        | 91.4% |    83.0% | Unit and integration tests together                                                                                                                        |
+| `apps/web`        | 15.0% |    13.9% | Unit tests only: the logic in `src/lib` is tested (47.8% of its lines); components and pages are covered by the browser tests, which this figure can't see |
 
 Most of the API's uncovered lines are start-up scripts (`server.ts`, `migrate.ts`) and the
 column definitions in `db/schema.ts`; the realtime listener's reconnect path is the main piece
@@ -558,16 +558,24 @@ fixed (the migration step required the auth secret).
     job (`.zap/rules.tsv`); other warnings are reported. The smoke test also checks that
     neither container runs as root. On `main`, the images that were just tested are pushed to
     GitHub Container Registry as `ghcr.io/rnm35/task-planner-api` and `-web`, tagged with the
-    commit SHA and `latest` (the API image since the merge of PR #1; the web image from this
-    change on).
+    commit SHA and `latest`. The smoke test also checks nginx's security headers on `/`.
 - **CodeQL** (`codeql.yml`): the `security-extended` queries on the TypeScript and on the
   workflows, on pull requests, on `main` and weekly.
+- **Deploy** (`deploy.yml`, after CI passes on `main`, or by hand for a given commit): signs in
+  to Azure with OIDC, previews the change, runs the migrations job, moves the app to the new
+  images, waits for a healthy revision and smoke-tests the public URL (see Deployment).
+- **Uptime** (`uptime.yml`, every 15 minutes): checks the live site from outside; a failed run
+  emails the owner.
 - **Load test** (`load-test.yml`, started by hand): the Docker stack with rate limits off,
   then the k6 script through nginx, with user counts and duration as inputs. It records the
   runner's hardware and uploads k6's summary. First run: see Performance.
 - **Dependabot** (`dependabot.yml`): weekly update PRs for npm, Actions, Docker base images and
   compose (minor and patch updates grouped). Actions are pinned to commit SHAs, since a tag can
   be moved.
+
+`main` is protected: every change goes through a pull request whose CI and CodeQL checks must
+pass on a branch up to date with `main`, with no force pushes, and the rules apply to admins
+too.
 
 Results of that run:
 
@@ -597,8 +605,8 @@ critical advisories.
 ## Limitations and roadmap
 
 - No passkeys yet.
-- Expired demo accounts are refused at once, deleted whenever a new demo starts, and swept by
-  a nightly job on Azure; locally nothing schedules `pnpm db:cleanup`.
+- Expired demo accounts are refused at once and deleted whenever a new demo starts; on Azure a
+  job is also scheduled nightly to sweep them, while locally nothing schedules `pnpm db:cleanup`.
 - The JSON API's per-IP limit is counted in memory, so each API instance counts separately (the
   auth limits are shared through PostgreSQL).
 - Invites are shareable links only; they aren't emailed yet.
@@ -606,13 +614,21 @@ critical advisories.
   been run against a real Resend account yet.
 - A TOTP code that has just been accepted could be reused within its ~90-second window. Doing so
   also requires the password, and is capped by the attempt limits.
-- The deployment emails nothing yet (no verified domain): sign-up links go to the server log, so
-  only the demo button works there. If it were scaled to zero to save cost, the first visit
-  after a quiet spell would wait about 30 s. The high-load numbers come from one machine with no network in
-  between; the live numbers are from a light load only (the free tier and the rate limits).
-  End-to-end tests run in Chromium only, against
-  the dev server rather than the production build. Lighthouse runs against `vite preview`, so
-  it doesn't see nginx's compression, caching or security headers.
+- A change to someone's access (a new role, or removal from a workspace) is enforced by the API
+  at once, and their open board's live connection is re-checked on its next ping, but the page
+  they have open keeps showing the old role's controls until it reloads or a request is
+  refused.
+- The deployment emails nothing yet (no verified domain): sign-up and reset links go to the
+  server log, so only the demo button works there. The AI task entry is off there (no API key).
+- One replica is always on to avoid a ~22-30 s cold start (about $14 a month); scaled to zero it
+  would be free but slow on a first visit.
+- Monitoring is uptime checks and metric alerts only: no request tracing (Application Insights),
+  whose background exports could stop Azure billing the idle replica at its cheaper rate.
+- The high-load numbers come from one machine with no network in between; the live numbers are
+  from a light load only (the free tier and the rate limits).
+- End-to-end tests run in Chromium only, against the dev server rather than the production
+  build. Lighthouse runs against `vite preview`, so it doesn't see nginx's compression, caching
+  or security headers.
 - AI task entry hasn't been run against the real Claude API yet, and there is no accuracy
   evaluation for it yet.
 - The MCP server takes personal access tokens only (no OAuth sign-in), and hasn't been tried
