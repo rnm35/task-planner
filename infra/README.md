@@ -21,7 +21,7 @@ to use. Replace the region if you prefer another one.
 
 ```bash
 # 1. Resource providers the template uses (once per subscription).
-for ns in Microsoft.App Microsoft.OperationalInsights Microsoft.DBforPostgreSQL; do
+for ns in Microsoft.App Microsoft.OperationalInsights Microsoft.DBforPostgreSQL Microsoft.Insights; do
   az provider register --namespace "$ns" --wait
 done
 
@@ -57,6 +57,7 @@ Then, in GitHub (**Settings → Environments → New environment**, name `produc
 | `AUTH_SECRET`             | `openssl rand -base64 48`                                                                                                                                                                  |
 | `POSTGRES_ADMIN_PASSWORD` | `openssl rand -hex 24` (letters and digits only: it goes into a URL)                                                                                                                       |
 | `RESEND_API_KEY`          | optional; without it the app runs as a demo (`ALLOW_CONSOLE_EMAIL=true`): emails and their links only go to the API's log, so sign-up can't be confirmed and visitors use the demo account |
+| `ALERT_EMAIL`             | optional; where alerts are emailed (5xx responses, container restarts). Without it no alerts are created                                                                                   |
 
 Optionally, under the same environment, add yourself as a **required reviewer** so each deploy
 waits for your approval.
@@ -81,6 +82,29 @@ and ready (its migrations have finished and the API's `/readyz` answers), then c
 and that `/api/v1/me` answers 401 without a session. The first deploy takes longer: creating the
 PostgreSQL server alone takes several minutes.
 
+## Monitoring
+
+All free (see Costs):
+
+- **Uptime**: `.github/workflows/uptime.yml` runs every 15 minutes from GitHub and checks that the
+  page loads and the API answers. After three failed tries 20 s apart the run fails, and GitHub
+  emails whoever last changed the schedule. GitHub can start scheduled runs a few minutes late,
+  and turns them off after 60 days without a commit (it emails first).
+- **Alerts** (when `ALERT_EMAIL` is set): Azure metric alerts email that address if the app
+  answers with any 5xx status, or a container restarts, within a 15-minute window. They clear
+  themselves when the next window is quiet.
+- **Logs**: the API's JSON logs and the platform's events go to the Log Analytics workspace
+  (capped at 0.15 GB a day). From Cloud Shell:
+
+  ```bash
+  az containerapp logs show -g rg-taskplanner -n taskplanner --container api --tail 100
+  az containerapp logs show -g rg-taskplanner -n taskplanner --type system --format json --tail 60
+  ```
+
+There is no tracing (Application Insights SDK) on purpose: its background exports, especially
+live metrics, could keep the always-on replica above the ~0.01 vCPU threshold below which Azure
+bills it at the much cheaper idle rate.
+
 ## Costs
 
 Sized for the free amounts, as listed on Azure's free services page (read 8 Dec 2026):
@@ -99,3 +123,9 @@ $0.000004/s idle; memory $0.000004 per GiB-second either way), 0.5 vCPU and 1 Gi
 month (~2.63 M seconds) after the free grant is about $4.54 + $9.07, roughly **$14 a month**, plus
 about $0.05 for each hour of real use. If the API never counted as idle it would be about $48:
 check Cost Management after a few days to see which. Set `minReplicas=0` to go back to free.
+
+**Monitoring is free**: the uptime workflow runs on GitHub (free for public repositories); the two
+metric alerts are within the first 10 monitored metric time series a month that Azure doesn't
+charge for, and the first 1,000 alert emails a month are free (Azure retail prices API, read
+9 Dec 2026). For comparison, an Azure standard availability test is $0.000625 a run: about $1.83
+a month every 15 minutes from one location.
